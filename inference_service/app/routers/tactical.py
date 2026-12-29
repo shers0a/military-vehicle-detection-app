@@ -158,6 +158,7 @@ def tactical_map(
         total_area_ha=total_area_ha,
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
+        gsd_t1_m_per_px=gsd_t1,
         grid_size_m=grid_size_m,
         location=upload_t0.location,
         map_cells_t0=cells_t0,

@@ -107,7 +107,8 @@ class TacticalMapResponse(BaseModel):
     points_t1_count: int
     total_area_ha: float
     density_t1_veh_per_ha: float
-    gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
+    gsd_m_per_px: float = Field(description="Resolution of T0")
+    gsd_t1_m_per_px: float = Field(description="Resolution of T1, which follows from the alignment")
     grid_size_m: float
     location: GeoLocation | None = Field(None, description="Of T0")
     map_cells_t0: list[MapCell] | None = Field(

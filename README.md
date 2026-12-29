@@ -216,8 +216,8 @@ comparison): what was seen in each square of the world map.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 121 tests
-dotnet test MilitaryTrack.slnx               # 33 tests (from the repo root)
+cd inference_service && python -m pytest     # 122 tests
+dotnet test MilitaryTrack.slnx               # 35 tests (from the repo root)
 ```
 
 - **Python:** image scaling, GeoTIFF reading, image alignment, vehicle matching, grid and density math, request validation, endpoint behaviour with a fake model
@@ -264,6 +264,10 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
   images without coordinates cannot be saved. Busy industrial ground can look like a small yard: one
   square of the almost empty depot still had 11 "military" vehicles. A yard on the border of two squares
   is split between them. It was checked on three scenes of two US sites.
+- **Each square shows one photo only.** If two photos each show a part of a square, the vehicles in the
+  part that only the other one shows are missing. The map says how much of a square was seen.
+- **Counts depend on the confidence threshold.** Analyses saved with different values are not
+  comparable, so the list of saved analyses shows it.
 - **No login.** Everyone who can open the app can read and delete what is saved.
 - **Synchronous CPU inference** is fine for single tiles. Large mosaics would need a GPU,
   batching and a background job queue.

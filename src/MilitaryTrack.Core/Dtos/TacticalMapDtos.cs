@@ -89,8 +89,12 @@ public sealed class TacticalMapResult
     [JsonPropertyName("density_t1_veh_per_ha")]
     public double DensityT1VehPerHa { get; set; }
 
+    /// <summary>Of T0.</summary>
     [JsonPropertyName("gsd_m_per_px")]
     public double GsdMPerPx { get; set; }
+
+    [JsonPropertyName("gsd_t1_m_per_px")]
+    public double GsdT1MPerPx { get; set; }
 
     [JsonPropertyName("grid_size_m")]
     public double GridSizeM { get; set; }

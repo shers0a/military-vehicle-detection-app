@@ -14,6 +14,10 @@
     not been seen: that means unknown, not empty.
 </p>
 
+@if (_notDrawn)
+{
+    <p class="map-error">The map could not be drawn in this browser. The numbers are still right.</p>
+}
 @if (_error is not null)
 {
     <p class="map-error">@_error</p>
@@ -134,7 +138,7 @@
     <h3>Saved analyses (@_saved.Count)</h3>
     <div class="saved-list">
         <table class="map-table">
-            <thead><tr><th>Name</th><th>Photos</th><th>Military vehicles</th><th>Arrived / left</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Photos</th><th>Military vehicles</th><th>Arrived / left</th><th title="Detections below this confidence were ignored. Counts with different values are not comparable.">Confidence</th><th></th></tr></thead>
             <tbody>
                 <Virtualize Items="_saved" Context="item" ItemSize="38" SpacerElement="tr">
                     <tr @key="item.Id">
@@ -142,6 +146,7 @@
                         <td title="@string.Join(" → ", item.Photos.Select(p => p.FileName))">@string.Join(" → ", item.Photos.Select(p => Day(p.TakenOn)))</td>
                         <td>@string.Join(" → ", item.Photos.Select(p => p.Military))</td>
                         <td>@(item.IsComparison ? $"+{item.Arrived} / −{item.Left}" : "")</td>
+                        <td>≥ @item.ConfidenceThreshold.ToString("0.##")</td>
                         <td class="saved-actions">
                             @if (_deleting == item.Id)
                             {
@@ -213,6 +218,7 @@
     private WorldMapState? _state;
     private List<SavedAnalysis> _saved = [];
     private int? _deleting;
+    private bool _notDrawn;
     private string? _error;
 
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
@@ -247,7 +253,7 @@
         catch (JSException ex)
         {
             Logger.LogError(ex, "The map could not be drawn");
-            _error = "The map could not be drawn in this browser. The numbers are still right.";
+            _notDrawn = true;
         }
 
         await LoadAsync(fit: true);
@@ -294,6 +300,7 @@
     {
         // An emptied field means today, as when the page opens.
         _asOf = DateOnly.TryParse(e.Value as string, System.Globalization.CultureInfo.InvariantCulture, out var date) ? date : Today;
+        _error = null;
         await LoadAsync();
     }
 
@@ -308,6 +315,7 @@
     private async Task DeleteAsync(int id)
     {
         _deleting = null;
+        _error = null;
         try
         {
             await Map.DeleteAsync(id);

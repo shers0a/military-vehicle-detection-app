@@ -259,4 +259,32 @@ public sealed class WorldMapServiceTests : IDisposable
         var (latitude, longitude) = Middle(X, Y);
         Assert.Equal((X, Y), WebMap.SquareAt(latitude, longitude));
     }
+
+    [Fact]
+    public async Task ArrivalsComeFromTheSamePhotoAsTheVehicles()
+    {
+        // Two neighbouring scenes of the same dates share a square: the first shows most of it, the later one a strip.
+        async Task Save(double ratio, int tanks, int arrived)
+        {
+            var (latitude, longitude) = Middle(X, Y);
+            await _map.SaveAsync(NewAnalysis.FromComparison(
+                new TacticalMapResult
+                {
+                    MapCellsT0 = [Cell(X, Y, 0, ratio)], MapCellsT1 = [Cell(X, Y, tanks, ratio)], Location = Somewhere,
+                    Arrived = [.. Enumerable.Range(0, arrived).Select(_ => new MovedVehicle { ClassName = "Armored_Fighting_Vehicle", Latitude = latitude, Longitude = longitude })],
+                },
+                new Photo("t0.tif", new DateOnly(2021, 6, 1)), new Photo("t1.tif", new DateOnly(2023, 6, 1))));
+        }
+        await Save(0.9, 8, arrived: 8);
+        await Save(0.1, 0, arrived: 0);
+
+        var state = await _map.GetStateAsync(Today);
+        Assert.Equal(8, state.MilitaryVehicles);
+        Assert.Equal(8, state.Movements.Count);
+    }
+
+    [Fact]
+    public async Task TomorrowIsNotTheDateOfAPhoto() =>
+        await Assert.ThrowsAsync<CannotSaveException>(() => _map.SaveAsync(NewAnalysis.FromDetection(
+            new DetectionResult { MapCells = [Cell(X, Y, 1)], Location = Somewhere }, new Photo("a.tif", Today.AddDays(1)))));
 }

@@ -116,7 +116,7 @@ public class InferenceClientTests
               "arrived": [{ "class_name": "Large_Military_Vehicle", "confidence": 0.7, "x": 12.5, "y": 30, "latitude": 33.6, "longitude": -85.9 }],
               "left": [{ "class_name": "Small_Military_Vehicle", "confidence": 0.5, "x": 1, "y": 2, "latitude": null, "longitude": null }],
               "t0_coverage_ratio": 0.5, "alignment_points": 120,
-              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9,
+              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9, "gsd_m_per_px": 0.3, "gsd_t1_m_per_px": 0.6,
               "map_cells_t0": [{ "x": 1, "y": 2, "vehicles": [] }], "map_cells_t1": null }
             """);
 
@@ -130,6 +130,7 @@ public class InferenceClientTests
         Assert.Null(Assert.Single(result.Left).Latitude);
         Assert.Equal(0.5, result.T0CoverageRatio);
         Assert.Equal(120, result.AlignmentPoints);
+        Assert.Equal((0.3, 0.6), (result.GsdMPerPx, result.GsdT1MPerPx));
         Assert.Equal((1, 2), (result.MapCellsT0![0].X, result.MapCellsT0[0].Y));
         Assert.Null(result.MapCellsT1); // no coordinates, not "nothing seen"
         Assert.Equal(("coordinates_corrected", 1.9), (result.AlignmentMethod, result.AlignmentCorrectionM));

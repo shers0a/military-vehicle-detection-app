@@ -31,7 +31,7 @@ public static class NewAnalysis
             Observations =
             [
                 Observe(result.MapCellsT0, result.Location, result.GsdMPerPx, t0, 0),
-                Observe(result.MapCellsT1, result.Location, result.GsdMPerPx, t1, 1),
+                Observe(result.MapCellsT1, result.Location, result.GsdT1MPerPx, t1, 1),
             ],
             Movements = [.. result.Arrived.Select(v => Move(v, true)), .. result.Left.Select(v => Move(v, false))],
         };

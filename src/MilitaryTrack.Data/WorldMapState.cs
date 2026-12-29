@@ -38,7 +38,7 @@ public sealed record KnownMovement(
 
 public sealed record SavedAnalysis(
     int Id, string? Name, DateTime SavedAtUtc, double Latitude, double Longitude, IReadOnlyList<SavedPhoto> Photos,
-    int Arrived, int Left)
+    int Arrived, int Left, double ConfidenceThreshold)
 {
     public bool IsComparison => Photos.Count > 1;
 }

@@ -121,6 +121,21 @@ def test_comparison_returns_the_same_ground_for_both_dates(client_with_fake_mode
     assert [sum(len(c["vehicles"]) for c in cells) for cells in (t0, t1)] == [1, 1]
 
 
+def test_comparison_describes_only_the_shared_part_of_two_complete_files(client_with_fake_model):
+    # T1 lies 90 m further east, so half of T0 is seen on both dates.
+    east = rasterio.Affine.translation(90, 0) @ UTM_ORIGIN
+    body = client_with_fake_model.post(
+        "/api/v1/tactical-map",
+        files={
+            "file_t0": ("a.tif", tiff_bytes(make_scene(), photometric="RGB")),
+            "file_t1": ("b.tif", tiff_bytes(make_scene(), photometric="RGB", transform=east)),
+        },
+    ).json()
+
+    assert sum(c["observed_ha"] for c in body["map_cells_t0"]) == pytest.approx(90 * 180 / 10_000, rel=0.02)
+    assert body["gsd_t1_m_per_px"] == pytest.approx(0.3, rel=0.01)
+
+
 def test_images_without_coordinates_have_no_squares(client_with_fake_model):
     data = tiff_bytes(make_scene(), crs=None, transform=rasterio.Affine.identity(), photometric="RGB")
     detected = client_with_fake_model.post("/api/v1/detect", files={"file": ("a.tif", data)}).json()

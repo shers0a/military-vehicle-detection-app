@@ -13,8 +13,8 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
 
     public async Task<int> SaveAsync(Analysis analysis, CancellationToken ct = default)
     {
-        // One day of tolerance: the server can be in an earlier time zone than the user.
-        var latest = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).AddDays(1);
+        // The same "today" as on the pages. A later photo would be saved but not shown.
+        var latest = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
         foreach (var photo in analysis.Observations)
         {
             if (photo.TakenOn > latest || photo.TakenOn.Year < 1900)
@@ -41,6 +41,7 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
                 a.Id,
                 a.Name,
                 a.SavedAtUtc,
+                a.ConfidenceThreshold,
                 Photos = a.Observations.OrderBy(o => o.Position).Select(o => new
                 {
                     o.TakenOn,
@@ -58,7 +59,7 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
         [
             .. rows.Select(a => new SavedAnalysis(
                 a.Id, a.Name, DateTime.SpecifyKind(a.SavedAtUtc, DateTimeKind.Utc), a.Photos[0].Latitude, a.Photos[0].Longitude,
-                [.. a.Photos.Select(p => new SavedPhoto(p.TakenOn, p.FileName, p.Military))], a.Arrived, a.Left)),
+                [.. a.Photos.Select(p => new SavedPhoto(p.TakenOn, p.FileName, p.Military))], a.Arrived, a.Left, a.ConfidenceThreshold)),
         ];
     }
 
@@ -170,7 +171,8 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
     {
         var latestComparison = current.ToDictionary(
             s => s.Key,
-            s => bySquare[s.Key].Where(o => o.Position == 1 && o.TakenOn == s.Value.TakenOn).Select(o => o.AnalysisId).DefaultIfEmpty(0).Max());
+            s => bySquare[s.Key].Where(o => o.Position == 1 && o.TakenOn == s.Value.TakenOn).ToList() is { Count: > 0 } sameDay
+                ? Best(sameDay).AnalysisId : 0);
         var used = latestComparison.Values.Distinct().ToList();
 
         var moved = await db.Movements
