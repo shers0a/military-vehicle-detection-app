@@ -1,7 +1,7 @@
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
-from .. import detection
+from .. import detection, map_cells
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
 from ..schemas import DetectResponse, Detection
 from .uploads import read_image
@@ -50,9 +50,10 @@ def detect_objects(
         for item, (longitude, latitude) in zip(detections, positions):
             item.longitude, item.latitude = longitude, latitude
 
+    height, width = image.pixels.shape[:2]
     return DetectResponse(
-        image_width=image.pixels.shape[1],
-        image_height=image.pixels.shape[0],
+        image_width=width,
+        image_height=height,
         total_objects=len(detections),
         counts=detection.get_class_counts(predictions),
         detections=detections,
@@ -60,5 +61,6 @@ def detect_objects(
         confidence_threshold_applied=confidence_threshold,
         gsd_m_per_px=gsd_m_per_px,
         location=image.location,
+        map_cells=map_cells.describe(image.geo, width, height, predictions, image.valid) if image.geo else None,
         warnings=warnings,
     )

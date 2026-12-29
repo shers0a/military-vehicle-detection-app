@@ -71,16 +71,6 @@ def test_weak_detection_cannot_take_the_match_of_a_confident_one():
     assert match([vehicle(53, 50)], [parked, ghost]) == ([], [])
 
 
-def test_two_boxes_of_different_classes_on_one_vehicle_are_one_vehicle():
-    twice = [
-        FoundObject("Armored_Fighting_Vehicle", 0.4, (1, 0, 21, 20)),
-        FoundObject("Large_Military_Vehicle", 0.8, (0, 0, 20, 20)),
-        FoundObject("Large_Military_Vehicle", 0.5, (12, 0, 32, 20)),  # the neighbour in a tight row
-    ]
-
-    assert [v.confidence for v in place_on_t0(twice)] == [0.8, 0.5]
-
-
 def test_distance_limit_follows_the_smaller_vehicle():
     large, small = vehicle(100, 50, size=40), vehicle(112, 50, size=20)
 

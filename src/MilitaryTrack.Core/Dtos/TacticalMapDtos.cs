@@ -99,6 +99,13 @@ public sealed class TacticalMapResult
     [JsonPropertyName("location")]
     public GeoLocation? Location { get; set; }
 
+    /// <summary>Only the ground that both images show; null if T0 has no coordinates.</summary>
+    [JsonPropertyName("map_cells_t0")]
+    public List<MapCell>? MapCellsT0 { get; set; }
+
+    [JsonPropertyName("map_cells_t1")]
+    public List<MapCell>? MapCellsT1 { get; set; }
+
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }
 

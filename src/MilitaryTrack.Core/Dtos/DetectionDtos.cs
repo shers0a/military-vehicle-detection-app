@@ -59,6 +59,10 @@ public sealed class DetectionResult
     [JsonPropertyName("location")]
     public GeoLocation? Location { get; set; }
 
+    /// <summary>Null if the file has no coordinates.</summary>
+    [JsonPropertyName("map_cells")]
+    public List<MapCell>? MapCells { get; set; }
+
     [JsonPropertyName("warnings")]
     public List<string> Warnings { get; set; } = [];
 }
