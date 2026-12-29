@@ -5,7 +5,12 @@
 <PageTitle>Tactical Map</PageTitle>
 
 <h1>Tactical Map &amp; Density Analysis</h1>
-<p class="banner banner-info">Analyzes movement and calculates vehicle density per hectare.</p>
+<p class="banner banner-info">Analyzes movement and calculates vehicle density per hectare. T1 is aligned to T0 automatically; images that do not show the same area are refused.</p>
+
+@if (_serviceUnavailable is not null)
+{
+    <p class="banner banner-error">Inference service unavailable: @_serviceUnavailable</p>
+}
 
 <div class="two-col">
     <UploadPanel Label="Image T0 (Previous)" ImageChanged="img => OnImageChanged(0, img)" />
@@ -13,6 +18,18 @@
 </div>
 
 <div class="controls">
+    <label title="Detections below this confidence are ignored">
+        Confidence threshold
+        <input type="number" step="0.05" min="0" max="1" @bind="_confidenceThreshold" placeholder="default" />
+    </label>
+    <label title="Ground size of one T0 pixel. The resolution of T1 is measured automatically.">
+        T0 resolution (m/px)
+        <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
+    </label>
+    <label title="Side of one map sector on the ground">
+        Sector size (m)
+        <input type="number" step="any" min="1" max="100000" @bind="_gridSizeM" placeholder="default" />
+    </label>
     <button class="btn-primary" disabled="@(!CanGenerate || _busy)" @onclick="GenerateAsync">
         @(_busy ? "Calculating…" : "Generate Tactical Map")
     </button>
@@ -34,18 +51,20 @@
     <h3>Density Report (Moment T1)</h3>
     <div class="metrics">
         <div class="metric"><div class="metric-value">@_result.PointsT1Count</div><div class="metric-label">Vehicles Detected</div></div>
-        <div class="metric"><div class="metric-value">@($"{_result.TotalAreaHa:F2} ha")</div><div class="metric-label">Analyzed Area</div></div>
+        <div class="metric"><div class="metric-value">@($"{_result.TotalAreaHa:F2} ha")</div><div class="metric-label">Compared Area</div></div>
         <div class="metric"><div class="metric-value">@($"{_result.DensityT1VehPerHa:F2}")</div><div class="metric-label">Avg Density (veh/ha)</div></div>
+        <div class="metric"><div class="metric-value">@($"{_result.T0CoverageRatio:P0}")</div><div class="metric-label">of T0 Covered by T1</div></div>
     </div>
 
-    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors</p>
+    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
     <DivergingHeatmap Matrix="_result.DiffMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
     <p class="hint">Movement Heatmap — Red = Arrival, Blue = Departure</p>
 }
 
 <style>
     .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-    .controls { margin: 1rem 0; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin: 1rem 0; }
+    .controls input { width: 5rem; }
     .btn-primary { padding: 0.5rem 1rem; cursor: pointer; }
     .banner { padding: 0.6rem 1rem; border-radius: 6px; margin: 0.75rem 0; }
     .banner-error { background: #fdecea; color: #b32121; }
@@ -63,8 +82,30 @@
     private TacticalMapResult? _result;
     private bool _busy;
     private string? _error;
+    private string? _serviceUnavailable;
+
+    // Filled with the service's defaults once /config answers. Nullable, so that an emptied field
+    // means "use the default" and not 0; the result shows which values were used.
+    private double? _confidenceThreshold = 0.35;
+    private double? _gsdMPerPx = 0.3;
+    private double? _gridSizeM = 50;
 
     private bool CanGenerate => _imageT0 is not null && _imageT1 is not null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var config = await InferenceClient.GetConfigAsync();
+            _confidenceThreshold = config.DefaultConfidenceThreshold;
+            _gsdMPerPx = config.DefaultGsdMPerPx;
+            _gridSizeM = config.DefaultGridSizeM;
+        }
+        catch (Exception ex)
+        {
+            _serviceUnavailable = ex.Message;
+        }
+    }
 
     private void OnImageChanged(int index, UploadedImage? image)
     {
@@ -88,7 +129,12 @@
         {
             using var streamT0 = _imageT0.OpenStream();
             using var streamT1 = _imageT1.OpenStream();
-            _result = await InferenceClient.GetTacticalMapAsync(streamT0, _imageT0.FileName, streamT1, _imageT1.FileName);
+            _result = await InferenceClient.GetTacticalMapAsync(streamT0, _imageT0.FileName, streamT1, _imageT1.FileName, new TacticalMapOptions
+            {
+                ConfidenceThreshold = _confidenceThreshold,
+                GsdMPerPx = _gsdMPerPx,
+                GridSizeM = _gridSizeM,
+            });
         }
         catch (InferenceServiceException ex)
         {

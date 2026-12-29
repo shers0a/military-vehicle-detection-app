@@ -1,6 +1,7 @@
 @* SVG diverging grid renderer, mirroring the old Streamlit app's
    seaborn.heatmap(cmap="vlag", center=0, annot=True, fmt=".0f"):
-   blue = departure (negative), white = no change, red = arrival (positive). *@
+   blue = departure (negative), white = no change, red = arrival (positive).
+   Grey = not covered by both images, so the change is unknown. *@
 
 @* Cap on-screen cell size (~90px) so small grids don't render as giant tiles. *@
 <div class="heatmap-container" style="max-width: @(Math.Min(700, BinsX * 90))px">
@@ -20,6 +21,10 @@
         <span class="legend-swatch" style="background:@ColorFor(-MaxAbs)"></span> Departure (-)
         <span class="legend-swatch" style="background:#ffffff;border:1px solid #ccc"></span> No change
         <span class="legend-swatch" style="background:@ColorFor(MaxAbs)"></span> Arrival (+)
+        @if (Matrix.Any(column => column.Contains(null)))
+        {
+            <span class="legend-swatch" style="background:@NotCoveredColor"></span> <span>Not covered</span>
+        }
     </div>
 </div>
 
@@ -52,10 +57,11 @@
 
 @code {
     private const int CellSize = 40;
+    private const string NotCoveredColor = "#c3c8d0";
     private static readonly System.Globalization.CultureInfo Ci = System.Globalization.CultureInfo.InvariantCulture;
 
     [Parameter, EditorRequired]
-    public double[][] Matrix { get; set; } = [];
+    public double?[][] Matrix { get; set; } = [];
 
     [Parameter, EditorRequired]
     public int BinsX { get; set; }
@@ -63,14 +69,23 @@
     [Parameter, EditorRequired]
     public int BinsY { get; set; }
 
-    private double MaxAbs =>
-        Matrix.Length == 0 ? 1.0 : System.Math.Max(1.0, Matrix.SelectMany(row => row).Select(System.Math.Abs).DefaultIfEmpty(0).Max());
+    // Computed once per matrix: every cell needs it, and there can be 10,000 of them.
+    private double MaxAbs { get; set; } = 1.0;
 
-    private string CellMarkup(int x, int y, double value)
+    protected override void OnParametersSet() =>
+        MaxAbs = System.Math.Max(1.0, Matrix.SelectMany(row => row).Select(v => System.Math.Abs(v ?? 0)).DefaultIfEmpty(0).Max());
+
+    private string CellMarkup(int x, int y, double? change)
     {
-        var color = ColorFor(value);
         var rectX = (x * CellSize).ToString(Ci);
         var rectY = (y * CellSize).ToString(Ci);
+
+        if (change is not { } value)
+        {
+            return $"""<rect x="{rectX}" y="{rectY}" width="{CellSize}" height="{CellSize}" fill="{NotCoveredColor}" stroke="#e8eaee" stroke-width="1" />""";
+        }
+
+        var color = ColorFor(value);
         var textColor = System.Math.Abs(value) > MaxAbs * 0.6 ? "#ffffff" : "#1b2430";
 
         return $"""

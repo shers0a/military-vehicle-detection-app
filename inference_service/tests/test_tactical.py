@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from app.tactical import calculate_density, calculate_tactical_heatmap
+from app.tactical import calculate_density, calculate_tactical_heatmap, find_covered_sectors
 
 # 0.5 m/px and 50 m sectors -> each sector is 100x100 px.
 GSD = 0.5
@@ -85,7 +85,7 @@ def test_vehicle_on_the_far_image_edge_is_counted():
 
 def test_density_uses_the_real_ground_footprint():
     # 640 x 640 px at 0.3 m/px = 192 m x 192 m = 3.6864 ha
-    area_ha, density = calculate_density(30, 640, 640, 0.3)
+    area_ha, density = calculate_density(30, 640 * 640, 0.3)
 
     assert area_ha == pytest.approx(3.6864)
     assert density == pytest.approx(30 / 3.6864)
@@ -93,14 +93,31 @@ def test_density_uses_the_real_ground_footprint():
 
 def test_density_per_hectare():
     # 1000 x 1000 px at 0.1 m/px = 100 m x 100 m = 1 ha
-    area_ha, density = calculate_density(10, 1000, 1000, 0.1)
+    area_ha, density = calculate_density(10, 1000 * 1000, 0.1)
 
     assert area_ha == pytest.approx(1.0)
     assert density == pytest.approx(10.0)
 
 
 def test_density_with_zero_area_does_not_divide_by_zero():
-    area_ha, density = calculate_density(5, 0, 640, 0.3)
+    area_ha, density = calculate_density(5, 0, 0.3)
 
     assert area_ha == 0
     assert density == 0.0
+
+
+def test_sectors_mostly_outside_the_shared_area_are_not_covered():
+    # 4x1 sectors of 100 px; T1 sees up to x = 260 (60% of the third sector).
+    overlap = np.array([[0, 0], [260, 0], [260, 100], [0, 100]])
+    assert find_covered_sectors(overlap, 400, 100, 4, 1, 100).tolist() == [[True], [True], [True], [False]]
+
+    # ... and only up to x = 210 (10% of it).
+    overlap = np.array([[0, 0], [210, 0], [210, 100], [0, 100]])
+    assert find_covered_sectors(overlap, 400, 100, 4, 1, 100).tolist() == [[True], [True], [False], [False]]
+
+
+def test_partial_edge_sector_is_covered_when_its_part_of_the_image_is():
+    # A 110 px wide image: the second sector holds only 10 px of image, all of it seen by T1.
+    overlap = np.array([[0, 0], [110, 0], [110, 100], [0, 100]])
+
+    assert find_covered_sectors(overlap, 110, 100, 2, 1, 100).tolist() == [[True], [True]]

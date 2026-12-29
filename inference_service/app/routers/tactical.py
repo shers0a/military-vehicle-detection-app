@@ -1,12 +1,16 @@
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
-from .. import detection, tactical
+from .. import alignment, detection, tactical
 from ..config import get_settings
 from ..schemas import TacticalMapResponse
 from .uploads import read_rgb_image
 
 router = APIRouter(tags=["tactical"])
+
+# Generous for any satellite or aerial image. Without limits, extreme values overflow the grid math.
+MIN_GSD_M_PER_PX, MAX_GSD_M_PER_PX = 0.01, 100
+MAX_GRID_SIZE_M = 100_000
 
 
 # Plain `def` for the same reason as /detect: blocking inference must run in the thread pool.
@@ -16,8 +20,8 @@ def tactical_map(
     file_t0: UploadFile = File(...),
     file_t1: UploadFile = File(...),
     confidence_threshold: float | None = Form(None, ge=0, le=1),
-    gsd_m_per_px: float | None = Form(None, gt=0),
-    grid_size_m: float | None = Form(None, gt=0),
+    gsd_m_per_px: float | None = Form(None, ge=MIN_GSD_M_PER_PX, le=MAX_GSD_M_PER_PX),
+    grid_size_m: float | None = Form(None, gt=0, le=MAX_GRID_SIZE_M),
 ):
     settings = get_settings()
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
@@ -35,46 +39,67 @@ def tactical_map(
     if model is None:
         raise HTTPException(status_code=503, detail=request.app.state.model_error)
 
-    image_t0 = read_rgb_image(file_t0)
-    image_t1 = read_rgb_image(file_t1)
+    image_t0 = np.array(read_rgb_image(file_t0))
+    image_t1 = np.array(read_rgb_image(file_t1))
 
-    warnings = []
-    if image_t0.size != image_t1.size:
-        warnings.append(
-            f"Image dimensions differ: T0={image_t0.size} T1={image_t1.size}. Results may be inaccurate."
+    img_h, img_w = image_t0.shape[:2]
+    bins_x, bins_y = tactical.calculate_grid_dimensions(img_w, img_h, gsd_m_per_px, grid_size_m)
+    if bins_x * bins_y > tactical.MAX_SECTORS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{grid_size_m:g} m sectors would split this image into {bins_x} x {bins_y} cells "
+            f"(at most {tactical.MAX_SECTORS} in total). Use larger sectors.",
         )
 
-    result_t0 = detection.run_sliced_detection(
-        np.array(image_t0), model, settings.default_slice_size, settings.default_overlap_ratio
-    )
-    result_t1 = detection.run_sliced_detection(
-        np.array(image_t1), model, settings.default_slice_size, settings.default_overlap_ratio
-    )
+    # Before detection: refusing unrelated images takes a fraction of a second, inference does not.
+    try:
+        aligned = alignment.align(image_t0, image_t1)
+    except alignment.AlignmentError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
-    predictions_t0 = detection.filter_by_confidence(result_t0, confidence_threshold)
-    predictions_t1 = detection.filter_by_confidence(result_t1, confidence_threshold)
+    def find_vehicles(image):
+        result = detection.run_sliced_detection(
+            image, model, settings.default_slice_size, settings.default_overlap_ratio
+        )
+        return detection.extract_vehicle_points(detection.filter_by_confidence(result, confidence_threshold))
 
-    points_t0 = detection.extract_vehicle_points(predictions_t0)
-    points_t1 = detection.extract_vehicle_points(predictions_t1)
+    # Detection runs on the original images; only the vehicle positions are moved onto T0.
+    all_t0 = find_vehicles(image_t0)
+    all_t1 = aligned.to_t0(find_vehicles(image_t1))
+    points_t0 = aligned.inside_overlap(all_t0)
+    points_t1 = aligned.inside_overlap(all_t1)
 
-    img_w, img_h = image_t0.size
+    warnings = []
+    ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
+    if ignored_t0 or ignored_t1:
+        warnings.append(
+            f"Vehicles outside the area visible in both images were not counted: {ignored_t0} in T0, {ignored_t1} in T1."
+        )
+
     diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
         points_t0, points_t1, img_w, img_h, gsd_m_per_px, grid_size_m
     )
-    t1_w, t1_h = image_t1.size
-    total_area_ha, density = tactical.calculate_density(len(points_t1), t1_w, t1_h, gsd_m_per_px)
+    covered = tactical.find_covered_sectors(
+        aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px
+    )
+    total_area_ha, density = tactical.calculate_density(len(points_t1), aligned.overlap_area_px, gsd_m_per_px)
 
     return TacticalMapResponse(
         image_width=img_w,
         image_height=img_h,
         bins_x=bins_x,
         bins_y=bins_y,
-        diff_matrix=diff_matrix.tolist(),
+        # The change in a mostly unseen sector is unknown: null, not 0. A change that was
+        # actually observed is always kept.
+        diff_matrix=np.where(covered | (diff_matrix != 0), diff_matrix, None).tolist(),
+        t0_coverage_ratio=min(aligned.overlap_area_px / (img_w * img_h), 1.0),
+        alignment_points=aligned.agreeing_points,
         points_t0_count=len(points_t0),
         points_t1_count=len(points_t1),
         total_area_ha=total_area_ha,
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
         grid_size_m=grid_size_m,
+        confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )
