@@ -39,11 +39,15 @@ class TacticalMapResponse(BaseModel):
     image_height: int
     bins_x: int
     bins_y: int
-    diff_matrix: list[list[float]]
+    diff_matrix: list[list[float | None]] = Field(
+        description="[x][y] = count(T1) - count(T0) per sector of T0; null where T1 covers less than half of the sector"
+    )
+    t0_coverage_ratio: float = Field(description="Share of T0 that T1 also covers, 0-1")
+    alignment_points: int = Field(description="Matching points that agree on how T1 lies over T0")
     points_t0_count: int
     points_t1_count: int
     total_area_ha: float
     density_t1_veh_per_ha: float
-    gsd_m_per_px: float
+    gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
     grid_size_m: float
     warnings: list[str] = []

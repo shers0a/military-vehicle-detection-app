@@ -23,9 +23,18 @@ public sealed class TacticalMapResult
     [JsonPropertyName("bins_y")]
     public int BinsY { get; set; }
 
-    /// <summary>diff_matrix[x][y] = count(T1) - count(T0) for that grid cell.</summary>
+    /// <summary>diff_matrix[x][y] = count(T1) - count(T0) for that grid cell, or null where
+    /// T1 covers less than half of the cell, so the change is unknown.</summary>
     [JsonPropertyName("diff_matrix")]
-    public double[][] DiffMatrix { get; set; } = [];
+    public double?[][] DiffMatrix { get; set; } = [];
+
+    /// <summary>Share of T0 that T1 also covers, 0-1.</summary>
+    [JsonPropertyName("t0_coverage_ratio")]
+    public double T0CoverageRatio { get; set; }
+
+    /// <summary>Matching points that agree on how T1 lies over T0; more means a safer alignment.</summary>
+    [JsonPropertyName("alignment_points")]
+    public int AlignmentPoints { get; set; }
 
     [JsonPropertyName("points_t0_count")]
     public int PointsT0Count { get; set; }

@@ -1,5 +1,6 @@
 import math
 
+import cv2
 import numpy as np
 
 
@@ -34,10 +35,29 @@ def calculate_tactical_heatmap(
     return diff_matrix, bins_x, bins_y
 
 
-def calculate_density(vehicle_count: int, img_w: int, img_h: int, gsd_m_per_px: float):
-    # Area of the ground actually covered by the image, not of the sector grid
+def find_covered_sectors(
+    overlap: np.ndarray, img_w: int, img_h: int, bins_x: int, bins_y: int, sector_px: float
+) -> np.ndarray:
+    """True for every sector where T1 sees at least half of the ground that T0 sees. Below that,
+    "no change" would be a claim about ground that was mostly not compared. `overlap` is a convex
+    polygon in T0 pixels."""
+    overlap = overlap.astype(np.float32)
+    covered = np.zeros((bins_x, bins_y), dtype=bool)
+    for x in range(bins_x):
+        for y in range(bins_y):
+            # Edge sectors can extend past the image; only the part inside T0 matters.
+            left, top = x * sector_px, y * sector_px
+            right, bottom = min(left + sector_px, img_w), min(top + sector_px, img_h)
+            sector = np.array([[left, top], [right, top], [right, bottom], [left, bottom]], dtype=np.float32)
+            shared_area, _ = cv2.intersectConvexConvex(sector, overlap)
+            # The tolerance absorbs sub-pixel alignment error.
+            covered[x, y] = shared_area >= 0.49 * (right - left) * (bottom - top)
+    return covered
+
+
+def calculate_density(vehicle_count: int, area_px: float, gsd_m_per_px: float):
+    # Ground area that was actually compared, not the area of the sector grid
     # (edge sectors can extend past the image).
-    total_area_sqm = (img_w * gsd_m_per_px) * (img_h * gsd_m_per_px)
-    total_area_ha = total_area_sqm / 10000
+    total_area_ha = area_px * gsd_m_per_px**2 / 10000
     density = vehicle_count / total_area_ha if total_area_ha > 0 else 0.0
     return total_area_ha, density

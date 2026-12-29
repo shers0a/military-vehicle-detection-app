@@ -64,6 +64,21 @@ public class InferenceClientTests
     }
 
     [Fact]
+    public async Task GetTacticalMapAsync_KeepsUncoveredSectorsAsNull()
+    {
+        var (client, _) = CreateClient(HttpStatusCode.OK, """
+            { "bins_x": 2, "bins_y": 2, "diff_matrix": [[null, null], [0, -2]], "t0_coverage_ratio": 0.5, "alignment_points": 120 }
+            """);
+
+        var result = await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png");
+
+        Assert.Equal([null, null], result.DiffMatrix[0]); // unknown, not "no change"
+        Assert.Equal([0.0, -2.0], result.DiffMatrix[1]);
+        Assert.Equal(0.5, result.T0CoverageRatio);
+        Assert.Equal(120, result.AlignmentPoints);
+    }
+
+    [Fact]
     public async Task ErrorWithStringDetail_ThrowsWithThatMessageAndStatus()
     {
         var (client, _) = CreateClient(HttpStatusCode.ServiceUnavailable, """{ "detail": "No model weights found." }""");

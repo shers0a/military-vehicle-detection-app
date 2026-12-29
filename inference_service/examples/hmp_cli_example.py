@@ -12,7 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import detection, tactical
+from app import alignment, detection, tactical
 from app.config import get_settings
 
 
@@ -27,6 +27,11 @@ def main():
     image_t0 = Image.open(sys.argv[1]).convert("RGB")
     image_t1 = Image.open(sys.argv[2]).convert("RGB")
 
+    try:
+        aligned = alignment.align(np.array(image_t0), np.array(image_t1))
+    except alignment.AlignmentError as e:
+        sys.exit(str(e))
+
     print("Analysing T0...")
     result_t0 = detection.run_sliced_detection(
         np.array(image_t0), model, settings.default_slice_size, settings.default_overlap_ratio
@@ -39,15 +44,15 @@ def main():
     predictions_t0 = detection.filter_by_confidence(result_t0, settings.default_confidence_threshold)
     predictions_t1 = detection.filter_by_confidence(result_t1, settings.default_confidence_threshold)
 
-    points_t0 = detection.extract_vehicle_points(predictions_t0)
-    points_t1 = detection.extract_vehicle_points(predictions_t1)
+    points_t0 = aligned.inside_overlap(detection.extract_vehicle_points(predictions_t0))
+    points_t1 = aligned.inside_overlap(aligned.to_t0(detection.extract_vehicle_points(predictions_t1)))
 
     img_w, img_h = image_t0.size
     diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
         points_t0, points_t1, img_w, img_h, settings.default_gsd_m_per_px, settings.default_grid_size_m
     )
     total_area_ha, density = tactical.calculate_density(
-        len(points_t1), *image_t1.size, settings.default_gsd_m_per_px
+        len(points_t1), aligned.overlap_area_px, settings.default_gsd_m_per_px
     )
 
     print(f"Tactical Grid: {bins_x}x{bins_y} sectors.")

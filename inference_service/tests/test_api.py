@@ -18,6 +18,8 @@ from app import detection
 from app.config import get_settings
 from app.main import create_app
 
+from scenes import make_scene, relight
+
 
 def fake_prediction(class_name, score, bbox):
     return SimpleNamespace(
@@ -30,6 +32,12 @@ def fake_prediction(class_name, score, bbox):
 def png_bytes(width=200, height=100):
     buffer = io.BytesIO()
     Image.new("RGB", (width, height)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def to_png(pixels):
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG")
     return buffer.getvalue()
 
 
@@ -170,7 +178,7 @@ def test_tactical_map_excludes_civilian_vehicles(client_with_fake_model):
     # two military vehicles above the threshold count as tactical points.
     response = client_with_fake_model.post(
         "/api/v1/tactical-map",
-        files={"file_t0": ("t0.png", png_bytes()), "file_t1": ("t1.png", png_bytes())},
+        files={"file_t0": ("t0.png", to_png(make_scene())), "file_t1": ("t1.png", to_png(make_scene()))},
         data={"confidence_threshold": "0.5"},
     )
 
@@ -181,14 +189,46 @@ def test_tactical_map_excludes_civilian_vehicles(client_with_fake_model):
     assert body["warnings"] == []
 
 
-def test_tactical_map_warns_when_image_sizes_differ(client_with_fake_model):
+def test_tactical_map_refuses_images_of_different_areas(client_with_fake_model):
     response = client_with_fake_model.post(
         "/api/v1/tactical-map",
-        files={"file_t0": ("t0.png", png_bytes(200, 100)), "file_t1": ("t1.png", png_bytes(300, 100))},
+        files={
+            "file_t0": ("t0.png", to_png(make_scene(seed=0))),
+            "file_t1": ("t1.png", to_png(make_scene(seed=99))),
+        },
+    )
+
+    assert response.status_code == 422
+    assert "same area" in response.json()["detail"]
+
+
+def test_tactical_map_compares_only_the_shared_area(monkeypatch):
+    # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 100), i.e.
+    # T1 (250, 100). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
+    vehicle = lambda x, y: fake_prediction("Armored_Fighting_Vehicle", 0.9, [x - 5, y - 5, x + 5, y + 5])
+    by_width = {600: [vehicle(450, 100), vehicle(50, 50)], 400: [vehicle(250, 100), vehicle(150, 350)]}
+    monkeypatch.setattr(
+        detection,
+        "run_sliced_detection",
+        lambda image, *args: SimpleNamespace(object_prediction_list=by_width[image.shape[1]]),
+    )
+    scene = make_scene()
+
+    response = make_client(model=object()).post(
+        "/api/v1/tactical-map",
+        files={"file_t0": ("t0.png", to_png(scene)), "file_t1": ("t1.png", to_png(relight(scene[:, 200:])))},
+        data={"gsd_m_per_px": "0.5", "grid_size_m": "50"},  # 100 px sectors -> 6x6 grid
     )
 
     assert response.status_code == 200
-    assert "differ" in response.json()["warnings"][0]
+    body = response.json()
+    assert (body["points_t0_count"], body["points_t1_count"]) == (1, 2)
+    expected = [[None] * 6] * 2 + [[0] * 6 for _ in range(4)]
+    expected[3][3] = 1
+    assert body["diff_matrix"] == expected
+    assert body["t0_coverage_ratio"] == pytest.approx(4 / 6, abs=0.01)
+    assert body["total_area_ha"] == pytest.approx(200 * 300 / 10000, rel=0.02)
+    assert "1 in T0, 0 in T1" in body["warnings"][0]
 
 
 @asynccontextmanager
