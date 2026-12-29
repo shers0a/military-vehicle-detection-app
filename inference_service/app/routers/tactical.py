@@ -16,8 +16,8 @@ def tactical_map(
     file_t0: UploadFile = File(...),
     file_t1: UploadFile = File(...),
     confidence_threshold: float | None = Form(None, ge=0, le=1),
-    gsd_m_per_px: float | None = Form(None, gt=0),
-    grid_size_m: float | None = Form(None, gt=0),
+    gsd_m_per_px: float | None = Form(None, gt=0, allow_inf_nan=False),
+    grid_size_m: float | None = Form(None, gt=0, allow_inf_nan=False),
 ):
     settings = get_settings()
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
@@ -37,6 +37,15 @@ def tactical_map(
 
     image_t0 = np.array(read_rgb_image(file_t0))
     image_t1 = np.array(read_rgb_image(file_t1))
+
+    img_h, img_w = image_t0.shape[:2]
+    bins_x, bins_y = tactical.calculate_grid_dimensions(img_w, img_h, gsd_m_per_px, grid_size_m)
+    if bins_x * bins_y > tactical.MAX_SECTORS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{grid_size_m:g} m sectors would split this image into {bins_x} x {bins_y} cells "
+            f"(at most {tactical.MAX_SECTORS} in total). Use larger sectors.",
+        )
 
     # Before detection: refusing unrelated images takes a fraction of a second, inference does not.
     try:
@@ -63,7 +72,6 @@ def tactical_map(
             f"Vehicles outside the area visible in both images were not counted: {ignored_t0} in T0, {ignored_t1} in T1."
         )
 
-    img_h, img_w = image_t0.shape[:2]
     diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
         points_t0, points_t1, img_w, img_h, gsd_m_per_px, grid_size_m
     )
@@ -88,5 +96,6 @@ def tactical_map(
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
         grid_size_m=grid_size_m,
+        confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )

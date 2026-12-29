@@ -50,4 +50,5 @@ class TacticalMapResponse(BaseModel):
     density_t1_veh_per_ha: float
     gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
     grid_size_m: float
+    confidence_threshold_applied: float
     warnings: list[str] = []

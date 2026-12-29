@@ -64,6 +64,22 @@ public class InferenceClientTests
     }
 
     [Fact]
+    public async Task GetTacticalMapAsync_SendsFilesAndSettingsWithTheNamesTheServiceExpects()
+    {
+        var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "diff_matrix": [] }""");
+
+        await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png",
+            new() { ConfidenceThreshold = 0.45, GsdMPerPx = 0.6, GridSizeM = 25 });
+
+        var body = handler.LastRequestBody!;
+        Assert.Contains("name=file_t0; filename=t0.png", body);
+        Assert.Contains("name=file_t1; filename=t1.png", body);
+        Assert.Matches(@"name=confidence_threshold\s+0\.45\s", body);
+        Assert.Matches(@"name=gsd_m_per_px\s+0\.6\s", body);
+        Assert.Matches(@"name=grid_size_m\s+25\s", body);
+    }
+
+    [Fact]
     public async Task GetTacticalMapAsync_KeepsUncoveredSectorsAsNull()
     {
         var (client, _) = CreateClient(HttpStatusCode.OK, """

@@ -54,6 +54,9 @@ public sealed class TacticalMapResult
     [JsonPropertyName("grid_size_m")]
     public double GridSizeM { get; set; }
 
+    [JsonPropertyName("confidence_threshold_applied")]
+    public double ConfidenceThresholdApplied { get; set; }
+
     [JsonPropertyName("warnings")]
     public List<string> Warnings { get; set; } = [];
 }

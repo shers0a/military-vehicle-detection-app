@@ -4,6 +4,22 @@ import cv2
 import numpy as np
 
 
+# Every sector becomes a cell that the browser has to draw.
+MAX_SECTORS = 10_000
+
+
+def calculate_grid_dimensions(img_w: int, img_h: int, gsd_m_per_px: float, grid_size_m: float) -> tuple[int, int]:
+    sector_px = grid_size_m / gsd_m_per_px
+
+    # Every sector is exactly grid_size_m wide, so the last row/column may extend past the
+    # image edge. (Truncating with int() and stretching the bins over the whole image made
+    # sectors silently larger than requested, e.g. 64 m instead of 50 m on a 640 px tile.)
+    # The small epsilon keeps an exact fit (e.g. 1000 px / 100 px) from adding an empty column.
+    bins_x = max(math.ceil(img_w / sector_px - 1e-9), 1)
+    bins_y = max(math.ceil(img_h / sector_px - 1e-9), 1)
+    return bins_x, bins_y
+
+
 def calculate_tactical_heatmap(
     points_t0: np.ndarray,
     points_t1: np.ndarray,
@@ -13,13 +29,7 @@ def calculate_tactical_heatmap(
     grid_size_m: float,
 ):
     sector_px = grid_size_m / gsd_m_per_px
-
-    # Every sector is exactly grid_size_m wide, so the last row/column may extend past the
-    # image edge. (Truncating with int() and stretching the bins over the whole image made
-    # sectors silently larger than requested, e.g. 64 m instead of 50 m on a 640 px tile.)
-    # The small epsilon keeps an exact fit (e.g. 1000 px / 100 px) from adding an empty column.
-    bins_x = max(math.ceil(img_w / sector_px - 1e-9), 1)
-    bins_y = max(math.ceil(img_h / sector_px - 1e-9), 1)
+    bins_x, bins_y = calculate_grid_dimensions(img_w, img_h, gsd_m_per_px, grid_size_m)
     grid_range = [[0, bins_x * sector_px], [0, bins_y * sector_px]]
 
     p0_x = points_t0[:, 0] if points_t0.size > 0 else []

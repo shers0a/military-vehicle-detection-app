@@ -173,6 +173,29 @@ def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_without_model):
     assert response.status_code == 422
 
 
+def test_tactical_map_rejects_too_many_sectors(client_with_fake_model):
+    scene = to_png(make_scene())  # 600 px at 0.3 m/px = 180 m -> 180 x 180 sectors of 1 m
+
+    response = client_with_fake_model.post(
+        "/api/v1/tactical-map",
+        files={"file_t0": ("t0.png", scene), "file_t1": ("t1.png", scene)},
+        data={"gsd_m_per_px": "0.3", "grid_size_m": "1"},
+    )
+
+    assert response.status_code == 422
+    assert "180 x 180" in response.json()["detail"]
+
+
+def test_tactical_map_rejects_infinite_sector_size(client_without_model):
+    response = client_without_model.post(
+        "/api/v1/tactical-map",
+        files={"file_t0": ("t0.png", png_bytes()), "file_t1": ("t1.png", png_bytes())},
+        data={"grid_size_m": "inf"},
+    )
+
+    assert response.status_code == 422
+
+
 def test_tactical_map_excludes_civilian_vehicles(client_with_fake_model):
     # Same fake predictions for T0 and T1 -> no change anywhere, and only the
     # two military vehicles above the threshold count as tactical points.
