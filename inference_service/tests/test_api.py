@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -104,6 +105,39 @@ def test_detect_rejects_non_image_upload(client_with_fake_model):
 
     assert response.status_code == 400
     assert "notes.txt" in response.json()["detail"]
+
+
+def noise_image_bytes(image_format):
+    # Noise barely compresses, so cutting or corrupting the file always hits pixel data.
+    pixels = np.random.default_rng(0).integers(0, 255, (100, 100, 3), dtype=np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format=image_format)
+    return buffer.getvalue()
+
+
+def truncated(data):
+    return data[: len(data) // 2]
+
+
+def with_corrupted_byte(data):
+    middle = len(data) // 2
+    return data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1 :]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(truncated(noise_image_bytes("PNG")), id="truncated-png"),
+        pytest.param(truncated(noise_image_bytes("JPEG")), id="truncated-jpeg"),
+        pytest.param(with_corrupted_byte(noise_image_bytes("PNG")), id="corrupted-png"),
+    ],
+)
+def test_detect_rejects_damaged_image(client_with_fake_model, data):
+    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.img", data)})
+
+    assert response.status_code == 400
+    assert "broken.img" in response.json()["detail"]
+    assert "damaged" in response.json()["detail"]
 
 
 def test_detect_filters_by_confidence_and_counts_classes(client_with_fake_model):
