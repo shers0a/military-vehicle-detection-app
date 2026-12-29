@@ -1,0 +1,110 @@
+@* Saves one result to the world map. Give it a new @key for every result, so that it starts afresh. *@
+@inject WorldMapService Map
+@inject ILogger<SavePanel> Logger
+
+<section class="save-panel">
+    <h3>Save to map</h3>
+    @if (!HasPosition)
+    {
+        <p class="save-note">
+            @(PhotoNames.Count > 1 ? "T0 has" : "This image has") no coordinates, so this result cannot be placed on the world map. Use a GeoTIFF@(PhotoNames.Count > 1 ? " for T0" : "").
+        </p>
+    }
+    else if (_saved)
+    {
+        <p class="save-done">Saved. <a href="world-map">Open the world map</a></p>
+    }
+    else
+    {
+        <div class="save-fields">
+            <label>
+                Name (optional)
+                <input type="text" maxlength="100" @bind="_name" placeholder="e.g. Anniston yard" />
+            </label>
+            @for (var i = 0; i < PhotoNames.Count; i++)
+            {
+                var index = i;
+                <label>
+                    @(PhotoNames.Count > 1 ? $"T{index} taken on" : "Photo taken on")
+                    <input type="date" max="@Today.ToString("yyyy-MM-dd")" @bind="_dates[index]" />
+                </label>
+            }
+            <button disabled="@(_busy || _dates.Any(d => d is null))" @onclick="SaveAsync">@(_busy ? "Saving…" : "Save to map")</button>
+        </div>
+        @if (_suggested)
+        {
+            <p class="save-note">Dates found in the file names are filled in. Check that they are right.</p>
+        }
+    }
+    @if (_error is not null)
+    {
+        <p class="save-error">@_error</p>
+    }
+</section>
+
+<style>
+    .save-panel { border-top: 1px solid #d7dbe2; margin-top: 1.5rem; }
+    .save-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+    .save-fields label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
+    .save-fields button { padding: 0.5rem 1rem; cursor: pointer; }
+    .save-note { font-size: 0.85rem; opacity: 0.7; }
+    .save-done { color: #1e7e34; }
+    .save-error { color: #b32121; }
+</style>
+
+@code {
+    /// <summary>File names of the photos: one, or T0 and T1.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> PhotoNames { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public bool HasPosition { get; set; }
+
+    /// <summary>Makes the analysis from the photos and the name. May throw <see cref="CannotSaveException"/>.</summary>
+    [Parameter, EditorRequired]
+    public Func<IReadOnlyList<Photo>, string?, Analysis> Create { get; set; } = null!;
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+
+    private string? _name;
+    private DateOnly?[] _dates = [];
+    private bool _suggested;
+    private bool _busy;
+    private bool _saved;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        _dates = [.. PhotoNames.Select(name => FileDates.Find(name, Today))];
+        _suggested = _dates.Any(d => d is not null);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_busy || _saved)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            await Map.SaveAsync(Create([.. PhotoNames.Zip(_dates, (name, date) => new Photo(name, date!.Value))], _name));
+            _saved = true;
+        }
+        catch (CannotSaveException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Saving an analysis failed");
+            _error = $"The analysis could not be saved: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
