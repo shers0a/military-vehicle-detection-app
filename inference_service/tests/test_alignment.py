@@ -143,6 +143,26 @@ def test_ground_that_does_not_match_leaves_the_coordinates_as_they_are():
     assert_maps(aligned, (0, 0), (50, 0), tolerance=0.01)
 
 
+def test_the_border_of_missing_data_is_not_mistaken_for_ground():
+    # The same large black corner in both files, but the ground itself is shifted by 10 px.
+    valid = np.ones((600, 600), dtype=bool)
+    valid[:150, :150] = False
+    t0, t1 = SCENE.copy(), np.roll(SCENE, -10, axis=1)
+    t0[~valid] = t1[~valid] = 0
+
+    aligned = align_by_coordinates(t0, georeference(), t1, georeference(), valid, valid)
+
+    assert_maps(aligned, (400, 400), (410, 400))
+
+
+def test_much_coarser_file_is_refused_even_with_coordinates():
+    # It shows fewer vehicles, which would look like departures.
+    coarse = cv2.resize(SCENE, (60, 60), interpolation=cv2.INTER_AREA)
+
+    with pytest.raises(AlignmentError, match="resolution"):
+        align_by_coordinates(SCENE, georeference(), coarse, georeference(gsd=3))
+
+
 def test_rows_of_identical_vehicles_do_not_cause_a_false_correction():
     yard = np.full((600, 600, 3), 180, dtype=np.uint8)
     for x in range(20, 580, 12):

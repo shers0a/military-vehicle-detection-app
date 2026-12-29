@@ -63,6 +63,24 @@ def test_each_vehicle_is_matched_once_in_a_tight_row():
     assert match(row, [row[0], row[2]]) == ([row[1]], [])
 
 
+def test_weak_detection_cannot_take_the_match_of_a_confident_one():
+    parked = vehicle(50, 50)
+    ghost = vehicle(53, 50, confidence=0.12)  # closer to where the other date sees the vehicle
+
+    assert match([parked, ghost], [vehicle(53, 50)]) == ([], [])
+    assert match([vehicle(53, 50)], [parked, ghost]) == ([], [])
+
+
+def test_two_boxes_of_different_classes_on_one_vehicle_are_one_vehicle():
+    twice = [
+        FoundObject("Armored_Fighting_Vehicle", 0.4, (1, 0, 21, 20)),
+        FoundObject("Large_Military_Vehicle", 0.8, (0, 0, 20, 20)),
+        FoundObject("Large_Military_Vehicle", 0.5, (12, 0, 32, 20)),  # the neighbour in a tight row
+    ]
+
+    assert [v.confidence for v in place_on_t0(twice)] == [0.8, 0.5]
+
+
 def test_distance_limit_follows_the_smaller_vehicle():
     large, small = vehicle(100, 50, size=40), vehicle(112, 50, size=20)
 
@@ -161,3 +179,11 @@ def test_partial_edge_sector_is_covered_when_its_part_of_the_image_is():
     overlap = np.array([[0, 0], [110, 0], [110, 100], [0, 100]])
 
     assert find_covered_sectors(overlap, 110, 100, 2, 1, 100).tolist() == [[True], [True]]
+
+
+def test_sectors_without_data_are_not_covered():
+    overlap = np.array([[0, 0], [300, 0], [300, 100], [0, 100]])
+    shared = np.zeros((100, 300), dtype=bool)
+    shared[:, 40:180] = True  # 60%, 80% and 0% of the three sectors
+
+    assert find_covered_sectors(overlap, 300, 100, 3, 1, 100, shared).tolist() == [[True], [True], [False]]

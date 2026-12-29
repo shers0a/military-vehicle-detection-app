@@ -22,6 +22,7 @@ class UploadedImage:
     pixels: np.ndarray  # RGB, uint8
     geo: GeoReference | None = None
     warnings: list[str] = field(default_factory=list)
+    valid: np.ndarray | None = None  # where the file has data; None = everywhere
 
     @property
     def location(self) -> GeoLocation | None:
@@ -30,10 +31,14 @@ class UploadedImage:
         h, w = self.pixels.shape[:2]
         points = self.geo.to_lon_lat(np.array([[w / 2, h / 2], [0, 0], [w, 0], [w, h], [0, h]]))
         (longitude, latitude), corners = points[0], points[1:]
+        west, south = corners.min(axis=0)
+        east, north = corners.max(axis=0)
+        if east - west > 180:  # across the 180 degree meridian: west is then the larger number
+            west, east = corners[corners[:, 0] > 0, 0].min(), corners[corners[:, 0] < 0, 0].max()
         return GeoLocation(
             latitude=latitude,
             longitude=longitude,
-            bounds=[*corners.min(axis=0), *corners.max(axis=0)],
+            bounds=[west, south, east, north],
             crs=self.geo.crs.to_string() if self.geo.crs.to_epsg() else "custom",
         )
 
@@ -53,7 +58,7 @@ def read_image(upload: UploadFile) -> UploadedImage:
     try:
         if is_tiff(first_bytes):
             tiff = read_tiff(upload.file, MAX_IMAGE_PIXELS)
-            image = UploadedImage(tiff.pixels, tiff.geo, tiff.warnings)
+            image = UploadedImage(tiff.pixels, tiff.geo, tiff.warnings, tiff.valid)
         else:
             image = UploadedImage(_read_with_pillow(upload.file))
     except UnidentifiedImageError:

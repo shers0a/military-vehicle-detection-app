@@ -116,14 +116,15 @@
             using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer);
 
+            var bytes = buffer.ToArray();
             ImagePreview? preview = null;
-            if (UploadedImage.NeedsPreview(file.Name))
+            if (UploadedImage.NeedsPreview(bytes))
             {
                 buffer.Position = 0;
                 preview = await InferenceClient.GetPreviewAsync(buffer, file.Name);
             }
 
-            Image = new UploadedImage(file.Name, file.ContentType, buffer.ToArray(), preview);
+            Image = new UploadedImage(file.Name, file.ContentType, bytes, preview);
             await ImageChanged.InvokeAsync(Image);
         }
         catch (InferenceServiceException ex)

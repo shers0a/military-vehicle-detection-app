@@ -42,8 +42,8 @@ movement.
 T1 does not have to match T0 pixel for pixel: it is aligned automatically, even if it is
 shifted, rotated or has a different resolution. Two GeoTIFFs are aligned by their coordinates, and
 the last few metres are corrected by comparing the ground. Other images are matched by what they
-show, which needs dates that look alike and a resolution within 2×. Only the ground visible in both
-images is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
+show, which needs dates that look alike and a resolution within 2×. Only the ground that both images
+have data for is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
 show the same area are refused.
 
 ![Tactical map: departures (blue) and arrivals (red) per 25 m sector](docs/images/tactical-map.png)
@@ -121,7 +121,7 @@ flowchart LR
   on the other, which looked like movement when only the confident detections were counted. A
   vehicle now counts as moved only if the other date has nothing at its spot, not even a detection
   at 0.1 or of another class. On 198 vehicles in unchanged tiles that were only relit, this cut the
-  false changes from 32 to 20, and removed vehicles were found as often as before.
+  false changes from 32 to 11. Of 72 checks on vehicles that were really removed, 59 were found.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
   FastAPI runs them in its thread pool, and `/health` stays responsive during a long
   detection. A regression test guards this. Ultralytics models are not thread-safe, so a
@@ -181,7 +181,7 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
 | `POST` | `/api/v1/preview` | `file`: a JPEG version, plus the size, resolution and position the file states |
-| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9], `gsd_m_per_px` [0.01–100] |
+| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9], `gsd_m_per_px` [0.01–100]. Other slice sizes than 640 change the scale the model sees |
 | `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0) [0.01–100], `grid_size_m` (up to 100,000 m, at most 10,000 sectors) |
 
 A GeoTIFF states its own resolution, so `gsd_m_per_px` is ignored for it. Its detections also get a
@@ -190,7 +190,7 @@ latitude and longitude.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 95 tests
+cd inference_service && python -m pytest     # 109 tests
 dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 
@@ -219,10 +219,14 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 
 - **Small validation split.** See the caveat above.
 - **The resolution must be right, and 0.35 m/px or finer.** Coarser images get a warning, because
-  most vehicles are missed. One request covers at most about 1.4 km².
-- **Some movement is false.** About one change per ten vehicles was reported on unchanged tiles with
-  different light. The model also misses roughly a quarter of the armoured vehicles in the depot photo
-  above and often gives them the wrong class. More training data is the way to fix both.
+  most vehicles are missed. Two dates must be within 2× of each other: a coarser one shows fewer
+  vehicles, which would look like departures. One request covers at most about 1.4 km².
+- **Some movement is false.** About one change per 12 to 20 vehicles was reported on unchanged
+  tiles with a different light or crop. Two files of the same photo, one 16-bit and one 8-bit, also differ a little.
+- **The model has only seen military yards.** On a full 600 m scene of the depot above, about 23 of
+  the 56 vehicles reported as left were treetops, and some were ordinary cars. It also misses roughly
+  a quarter of the armoured vehicles and often gives them the wrong class. Prefer images cropped to
+  the yard; more training data is the way to fix this.
 - **Alignment was tested on six real pairs of aerial photos** of two US military yards, one to four
   years apart. With coordinates, all six aligned; on parts of them 150 m wide or more, about 1% of
   the corrections were over 2 m off. Without coordinates, the two pairs that compare autumn with

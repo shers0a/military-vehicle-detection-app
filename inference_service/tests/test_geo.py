@@ -13,7 +13,7 @@ import rasterio
 from rasterio.enums import ColorInterp
 from rasterio.errors import NotGeoreferencedWarning
 
-from app import detection, geo
+from app import alignment, detection, geo
 
 from conftest import fake_prediction, to_png
 from scenes import make_scene
@@ -96,6 +96,15 @@ def test_16_bit_colors_are_stretched_without_the_empty_part():
     assert "20% of the image has no data" in image.warnings[0]
 
 
+def test_16_bit_version_of_a_photo_looks_like_the_8_bit_one():
+    scene = make_scene()
+    scene[..., 2] = scene[..., 2] // 2  # a yellowish photo must stay yellowish
+
+    image = read(tiff_bytes(scene.astype(np.uint16) * 12 + 300, photometric="RGB"))
+
+    assert np.abs(image.pixels.astype(int) - scene).mean() < 6
+
+
 def test_red_green_and_blue_are_found_whatever_their_order():
     scene = make_scene(width=80, height=60)
     scene[..., 0] = 200
@@ -135,6 +144,49 @@ def test_too_many_pixels_are_refused_before_decoding():
     with pytest.raises(geo.TooManyPixelsError):
         geo.read_tiff(io.BytesIO(data), max_pixels=19_999)
     geo.read_tiff(io.BytesIO(data), max_pixels=20_000)
+
+
+def test_extremely_narrow_pixels_cannot_blow_up_the_image():
+    # 200 x 200 px, but squaring pixels that are 100x taller than wide makes it 200 x 20,000.
+    data = tiff_bytes(np.zeros((200, 200), np.uint8), crs="EPSG:4326", transform=rasterio.Affine(1e-7, 0, 0, 0, -1e-5, 0))
+
+    with pytest.raises(geo.TooManyPixelsError):
+        geo.read_tiff(io.BytesIO(data), max_pixels=1_000_000)
+
+
+def test_file_that_reaches_beyond_the_pole_is_a_normal_image(client_without_model):
+    # The center is a valid position; the top edge is at 90.02 N.
+    transform = rasterio.Affine(0.458, 0, 0, 0, -0.0008, 90.02)
+    data = tiff_bytes(make_scene(width=300, height=300), crs="EPSG:4326", transform=transform, photometric="RGB")
+
+    response = client_without_model.post("/api/v1/preview", files={"file": ("a.tif", data)})
+
+    assert response.status_code == 200
+    assert response.json()["location"] is None
+
+
+def test_bounds_across_the_180_degree_meridian(client_without_model):
+    transform = rasterio.Affine(1e-5, 0, 179.999, 0, -1e-5, 0.001)
+    data = tiff_bytes(make_scene(width=300, height=200), crs="EPSG:4326", transform=transform, photometric="RGB")
+
+    west, _, east, _ = client_without_model.post(
+        "/api/v1/preview", files={"file": ("a.tif", data)}
+    ).json()["location"]["bounds"]
+
+    assert (west, east) == (pytest.approx(179.999), pytest.approx(-179.998))
+
+
+def test_16_bit_palette():
+    indexes = np.array([[0, 300], [300, 0]], dtype=np.uint16)
+    with rasterio.MemoryFile() as memory:
+        with memory.open(
+            driver="GTiff", width=2, height=2, count=1, dtype="uint16", crs=UTM_16N, transform=UTM_ORIGIN, photometric="PALETTE"
+        ) as target:
+            target.write(indexes, 1)
+            target.write_colormap(1, {0: (1, 2, 3), 300: (200, 100, 50)})
+        image = read(memory.read())
+
+    assert image.pixels[0].tolist() == [[1, 2, 3], [200, 100, 50]]
 
 
 def test_detect_uses_the_resolution_of_the_file_and_returns_positions(client_with_fake_model):
@@ -190,6 +242,55 @@ def test_moved_vehicles_get_a_position(client_with_fake_model, monkeypatch):
     assert body["left"][0]["longitude"] == pytest.approx(-87 + 15 / 111_320, abs=1e-7)
     assert body["left"][0]["latitude"] == pytest.approx(-30 / 0.9996 / 110_574, abs=1e-7)
     assert body["alignment_method"] == "coordinates_corrected"
+
+
+def test_nothing_is_claimed_about_ground_without_data(client_with_fake_model, monkeypatch):
+    # The left half of T1 has no data. A vehicle there at T0 is unknown, not gone.
+    scene, clipped = make_scene(), make_scene()
+    clipped[:, :300] = 0
+    vehicles = [fake_prediction("Large_Military_Vehicle", 0.9, [x, 190, x + 20, 210]) for x in (200, 1000)]
+    found = iter([vehicles, vehicles[1:]])
+    monkeypatch.setattr(
+        detection, "run_sliced_detection", lambda *args: SimpleNamespace(object_prediction_list=next(found))
+    )
+
+    body = client_with_fake_model.post(
+        "/api/v1/tactical-map",
+        files={
+            "file_t0": ("a.tif", tiff_bytes(scene, photometric="RGB")),
+            "file_t1": ("b.tif", tiff_bytes(clipped, photometric="RGB", nodata=0)),
+        },
+        data={"grid_size_m": "45"},
+    ).json()
+
+    assert body["left"] == body["arrived"] == []
+    assert body["left_matrix"] == [[None] * 4] * 2 + [[0] * 4] * 2
+    assert body["t0_coverage_ratio"] == pytest.approx(0.5, abs=0.01)
+    assert body["total_area_ha"] == pytest.approx(180 * 90 / 10_000, rel=0.01)
+    assert (body["points_t0_count"], body["points_t1_count"]) == (1, 1)
+
+
+def test_uncorrected_coordinates_come_with_a_warning(client_with_fake_model):
+    files = {
+        "file_t0": ("a.tif", tiff_bytes(make_scene(), photometric="RGB")),
+        "file_t1": ("b.tif", tiff_bytes(make_scene(seed=99), photometric="RGB")),
+    }
+
+    body = client_with_fake_model.post("/api/v1/tactical-map", files=files).json()
+
+    assert body["alignment_method"] == "coordinates"
+    assert any("by the coordinates in the files alone" in warning for warning in body["warnings"])
+
+
+def test_too_large_a_pair_is_refused_before_the_slow_alignment(client_with_fake_model, monkeypatch):
+    monkeypatch.setattr(alignment, "align_by_coordinates", lambda *args: pytest.fail("aligned first"))
+    data = tiff_bytes(make_scene(), transform=rasterio.Affine(10, 0, 500_000, 0, -10, 0), photometric="RGB")
+
+    response = client_with_fake_model.post(
+        "/api/v1/tactical-map", files={"file_t0": ("a.tif", data), "file_t1": ("b.tif", data)}, data={"grid_size_m": "500"}
+    )
+
+    assert response.status_code == 413
 
 
 def test_preview_works_without_a_model_and_shrinks_large_images(client_without_model):

@@ -49,21 +49,31 @@ def tactical_map(
             f"(at most {tactical.MAX_SECTORS} in total). Use larger sectors.",
         )
 
-    # Before detection: refusing unrelated images takes a fraction of a second, inference does not.
+    def check_size(image, gsd):
+        try:
+            detection.check_size(image, gsd, settings)
+        except detection.AreaTooLargeError as e:
+            raise HTTPException(status_code=413, detail=str(e))
+
+    # Everything that can refuse the pair comes before detection, the cheapest first.
+    check_size(image_t0, gsd_m_per_px)
+    if upload_t1.geo:
+        check_size(image_t1, upload_t1.geo.gsd_m_per_px)
     try:
         if upload_t0.geo and upload_t1.geo:
-            aligned = alignment.align_by_coordinates(image_t0, upload_t0.geo, image_t1, upload_t1.geo)
+            aligned = alignment.align_by_coordinates(
+                image_t0, upload_t0.geo, image_t1, upload_t1.geo, upload_t0.valid, upload_t1.valid
+            )
         else:
             aligned = alignment.align(image_t0, image_t1)
     except alignment.AlignmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    aligned = aligned.without_missing_data(image_t0, upload_t0.valid, image_t1, upload_t1.valid)
+    if aligned.overlap_area_px == 0:
+        raise HTTPException(status_code=422, detail="T0 and T1 have no ground in common that both have data for.")
 
     gsd_t1 = gsd_m_per_px * aligned.scale
-    try:  # both sizes first, so that no time is spent on T0 if T1 is too large
-        detection.check_size(image_t0, gsd_m_per_px, settings)
-        detection.check_size(image_t1, gsd_t1, settings)
-    except detection.AreaTooLargeError as e:
-        raise HTTPException(status_code=413, detail=str(e))
+    check_size(image_t1, gsd_t1)
 
     def find_objects(image, gsd):
         return detection.find_objects(
@@ -112,11 +122,12 @@ def tactical_map(
     counts_arrived = tactical.count_per_sector(arrived, img_w, img_h, gsd_m_per_px, grid_size_m)
     counts_left = tactical.count_per_sector(left, img_w, img_h, gsd_m_per_px, grid_size_m)
     covered = tactical.find_covered_sectors(
-        aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px
+        aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px, aligned.shared
     )
     # The change in a mostly unseen sector is unknown: null, not 0. A change that was actually
     # observed is always kept.
     known = covered | (counts_arrived > 0) | (counts_left > 0)
+    area_t0_px = img_w * img_h if upload_t0.valid is None else np.count_nonzero(upload_t0.valid)
     total_area_ha, density = tactical.calculate_density(count_t1, aligned.overlap_area_px, gsd_m_per_px)
 
     return TacticalMapResponse(
@@ -128,7 +139,7 @@ def tactical_map(
         left_matrix=np.where(known, counts_left, None).tolist(),
         arrived=_describe(arrived, upload_t0),
         left=_describe(left, upload_t0),
-        t0_coverage_ratio=min(aligned.overlap_area_px / (img_w * img_h), 1.0),
+        t0_coverage_ratio=min(aligned.overlap_area_px / area_t0_px, 1.0),
         alignment_method=aligned.method,
         alignment_points=aligned.agreeing_points,
         alignment_correction_m=aligned.correction_m,

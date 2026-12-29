@@ -10,7 +10,7 @@ between two dates. There are two ways instead:
   which is how they are recognised and refused."""
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -62,6 +62,7 @@ class Alignment:
     agreeing_points: int  # 0 when coordinates were used
     method: str = "features"  # or "coordinates" (used as they are) or "coordinates_corrected"
     correction_m: float = 0.0  # how far the coordinates were off
+    shared: np.ndarray | None = None  # T0 pixels that both images have data for; None = all of `overlap`
 
     @property
     def scale(self) -> float:
@@ -70,14 +71,30 @@ class Alignment:
 
     @property
     def overlap_area_px(self) -> float:
-        return polygon_area(self.overlap)
+        return polygon_area(self.overlap) if self.shared is None else float(np.count_nonzero(self.shared))
 
     def to_t0(self, points_t1: np.ndarray) -> np.ndarray:
         return _transform(points_t1, self.matrix)
 
     def in_overlap(self, x: float, y: float) -> bool:
         """Whether both images can see this point (in T0 pixels)."""
-        return cv2.pointPolygonTest(self.overlap.astype(np.float32), (float(x), float(y)), False) >= 0
+        if cv2.pointPolygonTest(self.overlap.astype(np.float32), (float(x), float(y)), False) < 0:
+            return False
+        if self.shared is None:
+            return True
+        h, w = self.shared.shape
+        return bool(self.shared[min(max(int(y), 0), h - 1), min(max(int(x), 0), w - 1)])
+
+    def without_missing_data(
+        self, image_t0: np.ndarray, valid_t0: np.ndarray | None, image_t1: np.ndarray, valid_t1: np.ndarray | None
+    ) -> "Alignment":
+        """Clipped scenes have empty parts. Nothing can be said about vehicles there."""
+        if valid_t0 is None and valid_t1 is None:
+            return self
+        seen_t1 = np.ones(image_t1.shape[:2], np.uint8) if valid_t1 is None else valid_t1.astype(np.uint8)
+        h, w = image_t0.shape[:2]
+        shared = cv2.warpAffine(seen_t1, self.matrix, (w, h), flags=cv2.INTER_NEAREST) > 0
+        return replace(self, shared=shared if valid_t0 is None else shared & valid_t0)
 
 
 def align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
@@ -111,19 +128,27 @@ def _align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
         )
 
     aligned = Alignment(matrix, _find_overlap(image_t0, image_t1, matrix), agreeing)
-    scale = aligned.scale
+    _check_scale(aligned.scale)
+    _check_overlap(aligned, image_t0, image_t1)
+    return aligned
+
+
+def _check_scale(scale: float):
+    """A coarser image shows fewer vehicles, which would look like departures."""
     if not 1 / MAX_SCALE_DIFFERENCE <= scale <= MAX_SCALE_DIFFERENCE:
         raise AlignmentError(
             f"T0 and T1 differ too much in resolution: one T1 pixel covers {scale:.2f} T0 pixels "
             f"(at most a {MAX_SCALE_DIFFERENCE:g}x difference is supported)."
         )
 
-    _check_overlap(aligned, image_t0, image_t1)
-    return aligned
-
 
 def align_by_coordinates(
-    image_t0: np.ndarray, geo_t0: GeoReference, image_t1: np.ndarray, geo_t1: GeoReference
+    image_t0: np.ndarray,
+    geo_t0: GeoReference,
+    image_t1: np.ndarray,
+    geo_t1: GeoReference,
+    valid_t0: np.ndarray | None = None,
+    valid_t1: np.ndarray | None = None,
 ) -> Alignment:
     """For two files that say where they are. Raises AlignmentError if that is not the same place."""
     # An affine matrix fitted through a grid of points: also right for two different map projections.
@@ -136,10 +161,13 @@ def align_by_coordinates(
     matrix = np.linalg.lstsq(np.column_stack([grid, np.ones(len(grid))]), on_t0, rcond=None)[0].T
 
     aligned = Alignment(matrix, _find_overlap(image_t0, image_t1, matrix), 0, method="coordinates")
+    _check_scale(aligned.scale)
     _check_overlap(aligned, image_t0, image_t1)
 
     with _alignment_lock:
-        shift_m = _measure_shift(image_t0, geo_t0.gsd_m_per_px, image_t1, geo_t1.gsd_m_per_px, aligned)
+        shift_m = _measure_shift(
+            image_t0, geo_t0.gsd_m_per_px, valid_t0, image_t1, geo_t1.gsd_m_per_px, valid_t1, aligned
+        )
     if shift_m is None:
         return aligned
     matrix = matrix.copy()
@@ -153,7 +181,7 @@ def align_by_coordinates(
     )
 
 
-def _measure_shift(image_t0, gsd_t0, image_t1, gsd_t1, aligned: Alignment) -> np.ndarray | None:
+def _measure_shift(image_t0, gsd_t0, valid_t0, image_t1, gsd_t1, valid_t1, aligned: Alignment) -> np.ndarray | None:
     """How far T1 has to move, in metres along the axes of T0, or None if no shift clearly fits best."""
     resolution = max(GROUND_RESOLUTION_M, gsd_t0, gsd_t1)
     if resolution > MAX_GROUND_RESOLUTION_M:
@@ -165,8 +193,8 @@ def _measure_shift(image_t0, gsd_t0, image_t1, gsd_t1, aligned: Alignment) -> np
     step = resolution / gsd_t0
     grid_to_t0 = np.array([[step, 0, left], [0, step, top], [0, 0, 1]])
     t0_to_t1 = np.linalg.inv(np.vstack([aligned.matrix, [0, 0, 1]]))
-    edges_t0, seen_t0 = _edges_on_grid(image_t0, grid_to_t0, (width, height), gsd_t0 / resolution)
-    edges_t1, seen_t1 = _edges_on_grid(image_t1, t0_to_t1 @ grid_to_t0, (width, height), gsd_t1 / resolution)
+    edges_t0, seen_t0 = _edges_on_grid(image_t0, valid_t0, grid_to_t0, (width, height), gsd_t0 / resolution)
+    edges_t1, seen_t1 = _edges_on_grid(image_t1, valid_t1, t0_to_t1 @ grid_to_t0, (width, height), gsd_t1 / resolution)
 
     # Every small area rates every possible shift. Taking the average, instead of the favourite of each
     # area, matters: rows of parked vehicles also fit well when they are shifted by one vehicle.
@@ -198,15 +226,16 @@ def _measure_shift(image_t0, gsd_t0, image_t1, gsd_t1, aligned: Alignment) -> np
     return np.array([shift_x[best], shift_y[best]])
 
 
-def _edges_on_grid(image, grid_to_image, size, shrink) -> tuple[np.ndarray, np.ndarray]:
+def _edges_on_grid(image, valid, grid_to_image, size, shrink) -> tuple[np.ndarray, np.ndarray]:
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    size = (int(size[0]), int(size[1]))
+    has_data = np.ones_like(gray) if valid is None else valid.astype(np.uint8)
+    seen = cv2.warpAffine(has_data, grid_to_image[:2], size, flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP) > 0
     if shrink < 1:  # averaging first: skipping pixels would invent edges
         h, w = gray.shape
         gray = cv2.resize(gray, (max(1, round(w * shrink)), max(1, round(h * shrink))), interpolation=cv2.INTER_AREA)
         grid_to_image = np.diag([gray.shape[1] / w, gray.shape[0] / h, 1]) @ grid_to_image
     options = {"flags": cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP}
-    size = (int(size[0]), int(size[1]))
-    seen = cv2.warpAffine(np.ones_like(gray), grid_to_image[:2], size, **options) > 0
     ground = cv2.warpAffine(gray, grid_to_image[:2], size, borderMode=cv2.BORDER_REPLICATE, **options)
 
     smooth = cv2.GaussianBlur(ground.astype(np.float32), (0, 0), 1.2)

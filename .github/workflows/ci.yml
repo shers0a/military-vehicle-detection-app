@@ -43,4 +43,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -f inference_service/Dockerfile -t militarytrack-inference .
+      # Building does not prove that the libraries OpenCV and GDAL need are in the slim image.
+      - run: docker run --rm militarytrack-inference python -c "import app.main"
       - run: docker build -f src/MilitaryTrack.Web/Dockerfile -t militarytrack-web .

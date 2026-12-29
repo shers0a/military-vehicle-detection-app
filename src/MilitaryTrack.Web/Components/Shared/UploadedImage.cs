@@ -12,8 +12,9 @@ public sealed record UploadedImage(string FileName, string ContentType, byte[] B
     /// <summary>Null when the file does not say, so the user has to.</summary>
     public double? GsdMPerPx => Preview?.GsdMPerPx;
 
-    public static bool NeedsPreview(string fileName) =>
-        Path.GetExtension(fileName).ToLowerInvariant() is ".tif" or ".tiff";
+    /// <summary>TIFF, recognised by its first bytes like the service does, whatever the file is called.</summary>
+    public static bool NeedsPreview(ReadOnlySpan<byte> file) =>
+        file.StartsWith("II*\0"u8) || file.StartsWith("MM\0*"u8) || file.StartsWith("II+\0"u8) || file.StartsWith("MM\0+"u8);
 
     public Stream OpenStream() => new MemoryStream(Bytes, writable: false);
 }

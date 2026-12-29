@@ -23,7 +23,7 @@ class GeoLocation(BaseModel):
 
     latitude: float = Field(description="Of the image center")
     longitude: float = Field(description="Of the image center")
-    bounds: list[float] = Field(description="[west, south, east, north]")
+    bounds: list[float] = Field(description="[west, south, east, north]; west > east if it crosses the 180 degree meridian")
     crs: str = Field(description="Coordinate system of the file, e.g. EPSG:26916")
 
 

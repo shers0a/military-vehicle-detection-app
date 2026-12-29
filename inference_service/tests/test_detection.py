@@ -82,6 +82,14 @@ def test_too_large_an_area_is_refused_before_detection(fake_model):
     assert fake_model.seen is None
 
 
+def test_thin_image_cannot_get_around_the_limit_by_its_padding(fake_model):
+    # 1 px high counts as only 0.2 megapixels, but the model needs it padded to 640 px: 128.
+    with pytest.raises(detection.AreaTooLargeError):
+        find(blank(200_000, 1), MODEL_GSD)
+
+    assert fake_model.seen is None
+
+
 def test_only_coarse_images_get_a_warning():
     assert detection.coarse_image_warning(0.3, SETTINGS) is None
     assert "0.6 m/px" in detection.coarse_image_warning(0.6, SETTINGS)

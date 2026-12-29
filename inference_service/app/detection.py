@@ -99,7 +99,9 @@ def find_objects(
 
 def check_size(image: np.ndarray, gsd_m_per_px: float, settings: Settings):
     h, w = image.shape[:2]
-    megapixels = w * h * (gsd_m_per_px / settings.model_gsd_m_per_px) ** 2 / 1e6
+    factor = gsd_m_per_px / settings.model_gsd_m_per_px
+    # Including the padding, which can be far larger than a very thin image itself.
+    megapixels = max(w * factor, MIN_SIDE_PX) * max(h * factor, MIN_SIDE_PX) / 1e6
     if megapixels > settings.max_detection_megapixels:
         raise AreaTooLargeError(
             f"The image covers {w * gsd_m_per_px:.0f} x {h * gsd_m_per_px:.0f} m, too much for one request: "
