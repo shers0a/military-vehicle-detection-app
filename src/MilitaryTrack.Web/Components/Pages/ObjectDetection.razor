@@ -66,6 +66,9 @@
     {
         <p class="banner banner-warning">No objects detected (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx.ToString("0.###") m/px).</p>
     }
+
+    <SavePanel @key="_result" PhotoNames="[_image.FileName]" WhyNot="@NewAnalysis.WhyNot(_result)"
+               Create="(photos, name) => NewAnalysis.FromDetection(_result, photos[0], name)" />
 }
 
 <style>
@@ -120,15 +123,20 @@
         _busy = true;
         _error = null;
         _result = null;
+        var image = _image;
 
         try
         {
-            using var stream = _image.OpenStream();
-            _result = await InferenceClient.DetectAsync(stream, _image.FileName, new DetectionOptions
+            using var stream = image.OpenStream();
+            var result = await InferenceClient.DetectAsync(stream, image.FileName, new DetectionOptions
             {
                 ConfidenceThreshold = ConfidenceThreshold,
-                GsdMPerPx = _image.GsdMPerPx is null ? GsdMPerPx : null, // the service reads it from the file
+                GsdMPerPx = image.GsdMPerPx is null ? GsdMPerPx : null, // the service reads it from the file
             });
+            if (_image == image) // otherwise another image was chosen meanwhile, and this is not its result
+            {
+                _result = result;
+            }
         }
         catch (InferenceServiceException ex)
         {

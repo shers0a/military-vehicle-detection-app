@@ -89,8 +89,12 @@ public sealed class TacticalMapResult
     [JsonPropertyName("density_t1_veh_per_ha")]
     public double DensityT1VehPerHa { get; set; }
 
+    /// <summary>Of T0.</summary>
     [JsonPropertyName("gsd_m_per_px")]
     public double GsdMPerPx { get; set; }
+
+    [JsonPropertyName("gsd_t1_m_per_px")]
+    public double GsdT1MPerPx { get; set; }
 
     [JsonPropertyName("grid_size_m")]
     public double GridSizeM { get; set; }
@@ -98,6 +102,13 @@ public sealed class TacticalMapResult
     /// <summary>Of T0; null if its file has no coordinates.</summary>
     [JsonPropertyName("location")]
     public GeoLocation? Location { get; set; }
+
+    /// <summary>Only the ground that both images show; null if T0 has no coordinates.</summary>
+    [JsonPropertyName("map_cells_t0")]
+    public List<MapCell>? MapCellsT0 { get; set; }
+
+    [JsonPropertyName("map_cells_t1")]
+    public List<MapCell>? MapCellsT1 { get; set; }
 
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }

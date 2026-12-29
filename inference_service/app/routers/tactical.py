@@ -1,7 +1,7 @@
 import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
-from .. import alignment, detection, tactical
+from .. import alignment, detection, map_cells, tactical
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
 from ..schemas import MovedVehicle, TacticalMapResponse
 from .uploads import UploadedImage, read_image
@@ -88,13 +88,25 @@ def tactical_map(
     left = [v for v in left if aligned.in_overlap(v.x, v.y)]
     arrived = [v for v in arrived if aligned.in_overlap(v.x, v.y)]
 
-    def count_military(vehicles):
-        military = [v for v in vehicles if v.is_military and v.confidence >= confidence_threshold]
-        shared = sum(aligned.in_overlap(v.x, v.y) for v in military)
-        return shared, len(military) - shared
+    def split_by_overlap(vehicles):
+        """The confident ones that both images could show, and how many military ones only one could."""
+        confident = [v for v in vehicles if v.confidence >= confidence_threshold]
+        shared = [v for v in confident if aligned.in_overlap(v.x, v.y)]
+        return shared, count_military(confident) - count_military(shared)
 
-    count_t0, ignored_t0 = count_military(vehicles_t0)
-    count_t1, ignored_t1 = count_military(vehicles_t1)
+    def count_military(vehicles):
+        return sum(v.is_military for v in vehicles)
+
+    shared_t0, ignored_t0 = split_by_overlap(vehicles_t0)
+    shared_t1, ignored_t1 = split_by_overlap(vehicles_t1)
+    count_t0, count_t1 = count_military(shared_t0), count_military(shared_t1)
+
+    cells_t0 = cells_t1 = None
+    if upload_t0.geo:
+        seen = aligned.shared_pixels(img_w, img_h)
+        cells_t0, cells_t1 = (
+            map_cells.describe(upload_t0.geo, img_w, img_h, vehicles, seen) for vehicles in (shared_t0, shared_t1)
+        )
 
     coarse = [
         detection.coarse_image_warning(gsd_m_per_px, settings, "T0"),
@@ -146,8 +158,11 @@ def tactical_map(
         total_area_ha=total_area_ha,
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
+        gsd_t1_m_per_px=gsd_t1,
         grid_size_m=grid_size_m,
         location=upload_t0.location,
+        map_cells_t0=cells_t0,
+        map_cells_t1=cells_t1,
         confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )

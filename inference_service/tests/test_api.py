@@ -317,3 +317,11 @@ def test_health_stays_responsive_during_inference(monkeypatch):
         assert time.perf_counter() - start < 1.0
 
         assert pending.result().status_code == 200
+
+
+def test_photos_are_turned_like_in_a_browser(client_with_fake_model):
+    photo, exif = io.BytesIO(), Image.Exif()
+    exif[0x0112] = 6  # orientation: turn by 90 degrees
+    Image.new("RGB", (200, 100)).save(photo, "JPEG", exif=exif)
+    body = client_with_fake_model.post("/api/v1/detect", files={"file": ("a.jpg", photo.getvalue())}).json()
+    assert (body["image_width"], body["image_height"]) == (100, 200)

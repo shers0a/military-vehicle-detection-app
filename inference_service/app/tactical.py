@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .alignment import Alignment
-from .detection import FoundObject, is_military
+from .detection import FoundObject
 from .geometry import clip_to_rectangle, polygon_area
 
 
@@ -15,7 +15,6 @@ MAX_SECTORS = 10_000
 # about two thirds, and 59 instead of 60 of 72 really removed vehicles were found.
 WEAK_CONFIDENCE = 0.1
 MATCH_RADIUS = 0.5  # of the vehicle's size
-DUPLICATE_OVERLAP = 0.7  # shared area / combined area of two boxes
 
 
 @dataclass(frozen=True)
@@ -43,32 +42,15 @@ def calculate_grid_dimensions(img_w: int, img_h: int, gsd_m_per_px: float, grid_
 
 def place_on_t0(objects: list[FoundObject], aligned: Alignment | None = None) -> list[Vehicle]:
     """Detections of T0 as they are, or those of T1 moved by `aligned`. Weak and civilian ones are
-    kept too: matching needs them. The model sometimes puts two boxes of different classes on one
-    vehicle; only the more confident one stays."""
-    objects = _merge_duplicates(objects)
+    kept too: matching needs them."""
     centers = np.array([obj.center for obj in objects], dtype=float).reshape(-1, 2)
     scale = 1.0
     if aligned:
         centers, scale = aligned.to_t0(centers), aligned.scale
     return [
-        Vehicle(obj.class_name, obj.confidence, x, y, obj.size * scale, is_military(obj))
+        Vehicle(obj.class_name, obj.confidence, x, y, obj.size * scale, obj.is_military)
         for obj, (x, y) in zip(objects, centers.tolist())
     ]
-
-
-def _merge_duplicates(objects: list[FoundObject]) -> list[FoundObject]:
-    if not objects:
-        return []
-    objects = sorted(objects, key=lambda obj: -obj.confidence)
-    boxes = np.array([obj.bbox for obj in objects])
-    areas = (boxes[:, 2:] - boxes[:, :2]).prod(axis=1)
-    kept = []
-    for i, box in enumerate(boxes):
-        sides = np.minimum(box[2:], boxes[kept, 2:]) - np.maximum(box[:2], boxes[kept, :2])
-        shared = np.maximum(sides, 0).prod(axis=1)
-        if not (shared / (areas[i] + areas[kept] - shared) > DUPLICATE_OVERLAP).any():
-            kept.append(i)
-    return [objects[i] for i in kept]
 
 
 def match_vehicles(

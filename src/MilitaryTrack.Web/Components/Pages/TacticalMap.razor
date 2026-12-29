@@ -74,10 +74,12 @@
             _ => $"T1 was placed by matching {_result.AlignmentPoints} points in the two images.",
         })
     </p>
-    <MovementHeatmap Arrived="_result.ArrivedMatrix" Left="_result.LeftMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
-    <p class="hint">A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
+    <MovementHeatmap Result="_result" ImageUrl="@_imageT0!.DataUrl" />
+    <p class="hint">Drawn on the T0 photo, so a vehicle that arrived should stand on empty ground. If the photo shows a vehicle under a red dot, or none under a blue one, the detection is probably wrong. A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
     <MovedVehicles Title="Arrived" Vehicles="_result.Arrived" />
     <MovedVehicles Title="Left" Vehicles="_result.Left" />
+    <SavePanel @key="_result" PhotoNames="[_imageT0!.FileName, _imageT1!.FileName]" WhyNot="@NewAnalysis.WhyNot(_result)"
+               Create="(photos, name) => NewAnalysis.FromComparison(_result, photos[0], photos[1], name)" />
 }
 
 <style>
@@ -143,17 +145,22 @@
         _busy = true;
         _error = null;
         _result = null;
+        var (imageT0, imageT1) = (_imageT0, _imageT1);
 
         try
         {
-            using var streamT0 = _imageT0.OpenStream();
-            using var streamT1 = _imageT1.OpenStream();
-            _result = await InferenceClient.GetTacticalMapAsync(streamT0, _imageT0.FileName, streamT1, _imageT1.FileName, new TacticalMapOptions
+            using var streamT0 = imageT0.OpenStream();
+            using var streamT1 = imageT1.OpenStream();
+            var result = await InferenceClient.GetTacticalMapAsync(streamT0, imageT0.FileName, streamT1, imageT1.FileName, new TacticalMapOptions
             {
                 ConfidenceThreshold = _confidenceThreshold,
-                GsdMPerPx = _imageT0.GsdMPerPx is null ? _gsdMPerPx : null, // the service reads it from the file
+                GsdMPerPx = imageT0.GsdMPerPx is null ? _gsdMPerPx : null, // the service reads it from the file
                 GridSizeM = _gridSizeM,
             });
+            if (_imageT0 == imageT0 && _imageT1 == imageT1) // otherwise the images were changed meanwhile
+            {
+                _result = result;
+            }
         }
         catch (InferenceServiceException ex)
         {

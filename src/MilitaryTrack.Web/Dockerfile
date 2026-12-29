@@ -17,7 +17,12 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
 
+# The app does not run as root, so it needs a folder of its own for the saved analyses.
+RUN mkdir /data && chown $APP_UID /data
+VOLUME /data
+
 ENV ASPNETCORE_HTTP_PORTS=8080
+ENV Database__Path=/data/militarytrack.db
 EXPOSE 8080
 USER $APP_UID
 ENTRYPOINT ["dotnet", "MilitaryTrack.Web.dll"]

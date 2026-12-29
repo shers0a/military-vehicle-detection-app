@@ -44,6 +44,24 @@ class Detection(BaseModel):
     longitude: float | None = None
 
 
+class MapVehicle(BaseModel):
+    class_name: str
+    confidence: float
+    is_military: bool
+    latitude: float
+    longitude: float
+
+
+class MapCell(BaseModel):
+    """What one image shows of one fixed square of the world map."""
+
+    x: int = Field(description="Web map tile at zoom 18, counted eastwards from 180 W")
+    y: int = Field(description="Web map tile at zoom 18, counted southwards from 85 N")
+    observed_ha: float = Field(description="Ground seen, without empty parts of the image")
+    observed_ratio: float = Field(description="Share of the square that was seen, 0-1")
+    vehicles: list[MapVehicle] = Field(description="At or above the confidence threshold, civilian ones too")
+
+
 class DetectResponse(BaseModel):
     image_width: int
     image_height: int
@@ -54,6 +72,7 @@ class DetectResponse(BaseModel):
     confidence_threshold_applied: float
     gsd_m_per_px: float
     location: GeoLocation | None = None
+    map_cells: list[MapCell] | None = Field(None, description="Null if the file has no coordinates")
     warnings: list[str] = []
 
 
@@ -88,8 +107,13 @@ class TacticalMapResponse(BaseModel):
     points_t1_count: int
     total_area_ha: float
     density_t1_veh_per_ha: float
-    gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
+    gsd_m_per_px: float = Field(description="Resolution of T0")
+    gsd_t1_m_per_px: float = Field(description="Resolution of T1, which follows from the alignment")
     grid_size_m: float
     location: GeoLocation | None = Field(None, description="Of T0")
+    map_cells_t0: list[MapCell] | None = Field(
+        None, description="Only the ground that both images show; null if T0 has no coordinates"
+    )
+    map_cells_t1: list[MapCell] | None = Field(None, description="Like map_cells_t0, for the same ground at T1")
     confidence_threshold_applied: float
     warnings: list[str] = []

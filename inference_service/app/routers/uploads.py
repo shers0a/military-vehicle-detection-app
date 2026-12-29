@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from fastapi import HTTPException, UploadFile
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX
 from ..geo import GeoReference, TooManyPixelsError, is_tiff, read_tiff
@@ -87,4 +87,5 @@ def _read_with_pillow(file) -> np.ndarray:
     image = Image.open(file, formats=PILLOW_FORMATS)  # reads only the header, so the size is known before decoding
     if image.width * image.height > MAX_IMAGE_PIXELS:
         raise Image.DecompressionBombError
-    return np.array(image.convert("RGB"))
+    # Browsers turn a photo the way its EXIF data says, so the positions must be for the turned one.
+    return np.array(ImageOps.exif_transpose(image).convert("RGB"))

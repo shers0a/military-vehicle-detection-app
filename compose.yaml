@@ -2,6 +2,8 @@
 #   podman compose up --build        or        docker compose up --build
 # Then open http://localhost:5095 (UI) or http://localhost:8000/docs (inference API).
 # Put the trained weights at ./models/best.pt first; without them the UI shows "Model not loaded".
+# Both ports are open to this computer only: the app has no login, so anyone who can reach it can also
+# delete saved analyses. Put it behind a proxy with a login before opening it to a network.
 services:
   inference:
     build:
@@ -16,7 +18,7 @@ services:
       # it is ignored on systems without SELinux.
       - ./models:/models:ro,Z
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 10s
@@ -32,7 +34,12 @@ services:
     environment:
       # Containers on the same compose network reach each other by service name.
       InferenceService__BaseUrl: http://inference:8000
+    volumes:
+      - saved-analyses:/data
     ports:
-      - "5095:8080"
+      - "127.0.0.1:5095:8080"
     depends_on:
       - inference
+
+volumes:
+  saved-analyses:

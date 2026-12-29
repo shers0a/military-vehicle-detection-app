@@ -46,3 +46,8 @@ jobs:
       # Building does not prove that the libraries OpenCV and GDAL need are in the slim image.
       - run: docker run --rm militarytrack-inference python -c "import app.main"
       - run: docker build -f src/MilitaryTrack.Web/Dockerfile -t militarytrack-web .
+      # The app does not run as root, so check that it can create its database in a fresh volume.
+      - run: |
+          docker run -d --name web -v saved-analyses:/data -p 5095:8080 militarytrack-web
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:5095/world-map
+          docker cp web:/data/militarytrack.db . && test -s militarytrack.db

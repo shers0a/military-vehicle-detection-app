@@ -39,7 +39,9 @@ public class InferenceClientTests
               "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30], "latitude": 33.6, "longitude": -85.9 } ],
               "model_device": "cpu", "confidence_threshold_applied": 0.35,
               "gsd_m_per_px": 0.6, "warnings": ["too coarse"],
-              "location": { "latitude": 33.61, "longitude": -85.98, "bounds": [-86, 33, -85, 34], "crs": "EPSG:26916" }
+              "location": { "latitude": 33.61, "longitude": -85.98, "bounds": [-86, 33, -85, 34], "crs": "EPSG:26916" },
+              "map_cells": [ { "x": 68465, "y": 104857, "observed_ha": 1.5, "observed_ratio": 0.93, "vehicles": [
+                { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "is_military": true, "latitude": 33.6, "longitude": -85.9 } ] } ]
             }
             """);
 
@@ -51,6 +53,11 @@ public class InferenceClientTests
         Assert.Equal((33.6, -85.9), (result.Detections[0].Latitude, result.Detections[0].Longitude));
         Assert.Equal((33.61, -85.98), (result.Location!.Latitude, result.Location.Longitude));
         Assert.Equal([-86.0, 33, -85, 34], result.Location.Bounds);
+        var cell = Assert.Single(result.MapCells!);
+        Assert.Equal((68465, 104857, 1.5, 0.93), (cell.X, cell.Y, cell.ObservedHa, cell.ObservedRatio));
+        var vehicle = Assert.Single(cell.Vehicles);
+        Assert.Equal(("Armored_Fighting_Vehicle", 0.9, true), (vehicle.ClassName, vehicle.Confidence, vehicle.IsMilitary));
+        Assert.Equal((33.6, -85.9), (vehicle.Latitude, vehicle.Longitude));
         Assert.Equal("cpu", result.ModelDevice);
         Assert.Equal(0.6, result.GsdMPerPx);
         Assert.Equal(["too coarse"], result.Warnings);
@@ -109,7 +116,8 @@ public class InferenceClientTests
               "arrived": [{ "class_name": "Large_Military_Vehicle", "confidence": 0.7, "x": 12.5, "y": 30, "latitude": 33.6, "longitude": -85.9 }],
               "left": [{ "class_name": "Small_Military_Vehicle", "confidence": 0.5, "x": 1, "y": 2, "latitude": null, "longitude": null }],
               "t0_coverage_ratio": 0.5, "alignment_points": 120,
-              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9 }
+              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9, "gsd_m_per_px": 0.3, "gsd_t1_m_per_px": 0.6,
+              "map_cells_t0": [{ "x": 1, "y": 2, "vehicles": [] }], "map_cells_t1": null }
             """);
 
         var result = await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png");
@@ -122,6 +130,9 @@ public class InferenceClientTests
         Assert.Null(Assert.Single(result.Left).Latitude);
         Assert.Equal(0.5, result.T0CoverageRatio);
         Assert.Equal(120, result.AlignmentPoints);
+        Assert.Equal((0.3, 0.6), (result.GsdMPerPx, result.GsdT1MPerPx));
+        Assert.Equal((1, 2), (result.MapCellsT0![0].X, result.MapCellsT0[0].Y));
+        Assert.Null(result.MapCellsT1); // no coordinates, not "nothing seen"
         Assert.Equal(("coordinates_corrected", 1.9), (result.AlignmentMethod, result.AlignmentCorrectionM));
     }
 

@@ -179,17 +179,22 @@ def _square_pixels(
     return pixels, valid, GeoReference(crs, transform, gsd)
 
 
+def metres_per_degree(latitude: float) -> tuple[float, float]:
+    """Length of one degree of longitude and one of latitude."""
+    radians = np.radians(latitude)
+    curvature = 1 - EARTH_ECCENTRICITY_SQ * np.sin(radians) ** 2
+    m_per_radian_lon = EARTH_RADIUS_M / np.sqrt(curvature) * np.cos(radians)
+    m_per_radian_lat = EARTH_RADIUS_M * (1 - EARTH_ECCENTRICITY_SQ) / curvature**1.5
+    return float(np.radians(m_per_radian_lon)), float(np.radians(m_per_radian_lat))
+
+
 def _pixel_size_m(crs, transform, w: int, h: int) -> tuple[float, float]:
     """Measured on the ground in the middle of the image. The units of the file cannot be trusted for
     this: they can be degrees, feet, or web-map metres that are far too long away from the equator."""
     step = 10.0
     middle = np.array([w / 2, h / 2])
     lon_lat = _to_lon_lat(crs, transform, middle + [[0, 0], [step, 0], [0, step]])
-    latitude = np.radians(lon_lat[0, 1])
-    curvature = 1 - EARTH_ECCENTRICITY_SQ * np.sin(latitude) ** 2
-    m_per_radian_lon = EARTH_RADIUS_M / np.sqrt(curvature) * np.cos(latitude)
-    m_per_radian_lat = EARTH_RADIUS_M * (1 - EARTH_ECCENTRICITY_SQ) / curvature**1.5
-    offsets_m = np.radians(_wrap_degrees(lon_lat[1:] - lon_lat[0])) * [m_per_radian_lon, m_per_radian_lat]
+    offsets_m = _wrap_degrees(lon_lat[1:] - lon_lat[0]) * metres_per_degree(lon_lat[0, 1])
     width_m, height_m = np.hypot(offsets_m[:, 0], offsets_m[:, 1]) / step
     if not (0 < width_m < np.inf and 0 < height_m < np.inf):
         raise ValueError(f"pixel size {width_m} x {height_m} m")

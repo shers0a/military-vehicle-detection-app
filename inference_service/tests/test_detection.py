@@ -13,7 +13,7 @@ MODEL_GSD = SETTINGS.model_gsd_m_per_px
 @pytest.fixture
 def fake_model(monkeypatch):
     """Records the image the model gets and returns the boxes set by the test."""
-    fake = SimpleNamespace(seen=None, boxes=[])
+    fake = SimpleNamespace(seen=None, boxes=[], scores=None)
 
     def run(image, *args):
         fake.seen = image
@@ -21,10 +21,10 @@ def fake_model(monkeypatch):
             object_prediction_list=[
                 SimpleNamespace(
                     category=SimpleNamespace(name="Large_Military_Vehicle"),
-                    score=SimpleNamespace(value=0.9),
+                    score=SimpleNamespace(value=score),
                     bbox=SimpleNamespace(to_xyxy=lambda box=box: box),
                 )
-                for box in fake.boxes
+                for box, score in zip(fake.boxes, fake.scores or [0.9] * len(fake.boxes))
             ]
         )
 
@@ -74,6 +74,13 @@ def test_small_image_is_padded_not_enlarged(fake_model):
     assert [obj.bbox for obj in objects] == [(10, 20, 30, 40), (290, 100, 300, 120)]
 
 
+def test_two_boxes_on_one_vehicle_are_one_vehicle(fake_model):
+    fake_model.boxes = [[1, 0, 21, 20], [0, 0, 20, 20], [12, 0, 32, 20]]  # the last is the neighbour in a tight row
+    fake_model.scores = [0.4, 0.8, 0.5]
+
+    assert [obj.confidence for obj in find(blank(700, 700), MODEL_GSD)] == [0.8, 0.5]
+
+
 def test_too_large_an_area_is_refused_before_detection(fake_model):
     # 5000 px at 0.3 m/px = 1.5 km, which is 10,000 px or 100 megapixels for the model.
     with pytest.raises(detection.AreaTooLargeError, match="1500 x 1500 m"):
@@ -92,4 +99,5 @@ def test_thin_image_cannot_get_around_the_limit_by_its_padding(fake_model):
 
 def test_only_coarse_images_get_a_warning():
     assert detection.coarse_image_warning(0.3, SETTINGS) is None
+    assert detection.coarse_image_warning(0.35 / 0.9996, SETTINGS) is None  # a 0.35 m UTM file, on the ground
     assert "0.6 m/px" in detection.coarse_image_warning(0.6, SETTINGS)

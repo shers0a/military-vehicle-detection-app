@@ -11,6 +11,8 @@
 **/runs
 **/dataset
 **/.env
+**/*.db
+**/*.db-*
 .git
 .vscode
 .idea

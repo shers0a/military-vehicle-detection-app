@@ -85,6 +85,14 @@ class Alignment:
         h, w = self.shared.shape
         return bool(self.shared[min(max(int(y), 0), h - 1), min(max(int(x), 0), w - 1)])
 
+    def shared_pixels(self, width: int, height: int) -> np.ndarray:
+        """The T0 pixels that both images show, as a mask."""
+        if self.shared is not None:
+            return self.shared
+        mask = np.zeros((height, width), np.uint8)
+        cv2.fillConvexPoly(mask, np.round(self.overlap * 16).astype(np.int32), 1, shift=4)
+        return mask > 0
+
     def without_missing_data(
         self, image_t0: np.ndarray, valid_t0: np.ndarray | None, image_t1: np.ndarray, valid_t1: np.ndarray | None
     ) -> "Alignment":

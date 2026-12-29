@@ -18,6 +18,7 @@ _inference_lock = threading.Lock()
 
 MIN_SIDE_PX = 640  # the tile size the model was trained on
 PADDING_GRAY = 114  # the value YOLO itself pads with
+DUPLICATE_OVERLAP = 0.7  # shared area / combined area of two boxes
 
 
 class ModelNotAvailableError(RuntimeError):
@@ -43,6 +44,18 @@ class FoundObject:
     def size(self) -> float:
         x1, y1, x2, y2 = self.bbox
         return min(x2 - x1, y2 - y1)
+
+    @property
+    def x(self) -> float:
+        return self.center[0]
+
+    @property
+    def y(self) -> float:
+        return self.center[1]
+
+    @property
+    def is_military(self) -> bool:
+        return self.class_name not in CIVILIAN_CLASSES
 
 
 def load_model(settings: Settings) -> AutoDetectionModel:
@@ -94,7 +107,24 @@ def find_objects(
         box = (max(x1 / scale_x, 0), max(y1 / scale_y, 0), min(x2 / scale_x, w), min(y2 / scale_y, h))
         if box[0] < box[2] and box[1] < box[3]:  # not entirely in the padding
             objects.append(FoundObject(prediction.category.name, float(prediction.score.value), box))
-    return objects
+    return _merge_duplicates(objects)
+
+
+def _merge_duplicates(objects: list[FoundObject]) -> list[FoundObject]:
+    """The model sometimes puts two boxes of different classes on one vehicle. Only the more
+    confident one stays."""
+    if not objects:
+        return []
+    objects = sorted(objects, key=lambda obj: -obj.confidence)
+    boxes = np.array([obj.bbox for obj in objects])
+    areas = (boxes[:, 2:] - boxes[:, :2]).prod(axis=1)
+    kept = []
+    for i, box in enumerate(boxes):
+        sides = np.minimum(box[2:], boxes[kept, 2:]) - np.maximum(box[:2], boxes[kept, :2])
+        shared = np.maximum(sides, 0).prod(axis=1)
+        if not (shared / (areas[i] + areas[kept] - shared) > DUPLICATE_OVERLAP).any():
+            kept.append(i)
+    return [objects[i] for i in kept]
 
 
 def check_size(image: np.ndarray, gsd_m_per_px: float, settings: Settings):
@@ -111,7 +141,8 @@ def check_size(image: np.ndarray, gsd_m_per_px: float, settings: Settings):
 
 
 def coarse_image_warning(gsd_m_per_px: float, settings: Settings, name: str = "The image") -> str | None:
-    if gsd_m_per_px <= settings.coarse_gsd_m_per_px:
+    # 1% of tolerance: a file of exactly this resolution measures slightly more or less on the ground.
+    if gsd_m_per_px <= settings.coarse_gsd_m_per_px * 1.01:
         return None
     return (
         f"{name} is too coarse for reliable counts ({gsd_m_per_px:.2g} m/px, the model needs "
@@ -144,6 +175,3 @@ def filter_by_confidence(objects: list[FoundObject], confidence_threshold: float
 def get_class_counts(objects: list[FoundObject]) -> dict[str, int]:
     return dict(Counter(obj.class_name for obj in objects))
 
-
-def is_military(obj: FoundObject) -> bool:
-    return obj.class_name not in CIVILIAN_CLASSES
