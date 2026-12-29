@@ -1,3 +1,7 @@
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import numpy as np
 import pytest
@@ -60,6 +64,36 @@ def test_blank_image_is_refused(blank_first):
 
     with pytest.raises(AlignmentError, match="same area"):
         align(*((blank, SCENE) if blank_first else (SCENE, blank)))
+
+
+def test_extremely_thin_image_is_refused():
+    # Shrinking 5000 x 1 px for matching used to round the height down to 0.
+    with pytest.raises(AlignmentError, match="same area"):
+        align(np.zeros((1, 5000, 3), dtype=np.uint8), SCENE)
+
+
+def test_only_one_alignment_runs_at_a_time(monkeypatch):
+    # A pair of large images needs about 1 GB, so parallel requests must take turns.
+    running, most_at_once, guard = 0, 0, threading.Lock()
+    find_features = alignment._find_features
+
+    def tracked(image):
+        nonlocal running, most_at_once
+        with guard:
+            running += 1
+            most_at_once = max(most_at_once, running)
+        time.sleep(0.05)
+        try:
+            return find_features(image)
+        finally:
+            with guard:
+                running -= 1
+
+    monkeypatch.setattr(alignment, "_find_features", tracked)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda _: align(SCENE, SCENE), range(3)))
+
+    assert most_at_once == 1
 
 
 def test_too_different_resolution_is_refused():

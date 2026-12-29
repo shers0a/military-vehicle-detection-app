@@ -148,6 +148,16 @@ def test_detect_rejects_damaged_image(client_with_fake_model, data):
     assert "damaged" in response.json()["detail"]
 
 
+def test_detect_rejects_damaged_image_whatever_the_decoder_raises(client_with_fake_model):
+    # Some of Pillow's decoders fail with unexpected types; a truncated QOI raises IndexError.
+    data = noise_image_bytes("QOI")
+
+    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.qoi", data[: len(data) * 8 // 10])})
+
+    assert response.status_code == 400
+    assert "damaged" in response.json()["detail"]
+
+
 def test_detect_filters_by_confidence_and_counts_classes(client_with_fake_model):
     response = client_with_fake_model.post(
         "/api/v1/detect",
@@ -186,11 +196,21 @@ def test_tactical_map_rejects_too_many_sectors(client_with_fake_model):
     assert "180 x 180" in response.json()["detail"]
 
 
-def test_tactical_map_rejects_infinite_sector_size(client_without_model):
-    response = client_without_model.post(
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"grid_size_m": "inf"},
+        {"gsd_m_per_px": "1e200", "grid_size_m": "1e203"},  # overflowed when squared
+        {"gsd_m_per_px": "1e-10", "grid_size_m": "1e300"},  # sector size in pixels became infinite
+    ],
+)
+def test_tactical_map_rejects_unrealistic_settings(client_with_fake_model, settings):
+    scene = to_png(make_scene())
+
+    response = client_with_fake_model.post(
         "/api/v1/tactical-map",
-        files={"file_t0": ("t0.png", png_bytes()), "file_t1": ("t1.png", png_bytes())},
-        data={"grid_size_m": "inf"},
+        files={"file_t0": ("t0.png", scene), "file_t1": ("t1.png", scene)},
+        data=settings,
     )
 
     assert response.status_code == 422

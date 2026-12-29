@@ -5,6 +5,7 @@ between two dates. Instead, SIFT finds distinctive points in both images, and RA
 largest group of matches that agree on a single shift + rotation + scale. Unrelated images have
 no such group, which is how they are recognised and refused."""
 
+import threading
 from dataclasses import dataclass
 
 import cv2
@@ -21,6 +22,10 @@ MAX_MATCHING_SIDE_PX = 2000
 MAX_FEATURES = 4000
 MATCH_RATIO = 0.75  # Lowe's ratio test: the best match must clearly beat the second best
 RANSAC_TOLERANCE_PX = 3.0
+
+
+# SIFT needs up to about 1 GB for a pair of large images, so requests take turns.
+_alignment_lock = threading.Lock()
 
 
 class AlignmentError(ValueError):
@@ -48,6 +53,11 @@ class Alignment:
 
 def align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
     """Both images are RGB arrays. Raises AlignmentError if they do not show the same area."""
+    with _alignment_lock:
+        return _align(image_t0, image_t1)
+
+
+def _align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
     points_t0, descriptors_t0 = _find_features(image_t0)
     points_t1, descriptors_t1 = _find_features(image_t1)
 
@@ -97,7 +107,10 @@ def _find_features(image: np.ndarray):
     factor = _shrink_factor(image)
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     if factor < 1:
-        gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+        h, w = gray.shape
+        # At least 1 px: the short side of a very thin image would round down to 0.
+        size = (max(1, round(w * factor)), max(1, round(h * factor)))
+        gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
     keypoints, descriptors = cv2.SIFT_create(MAX_FEATURES).detectAndCompute(gray, None)
     points = np.array([k.pt for k in keypoints], dtype=np.float32).reshape(-1, 2) / factor
     return points, descriptors

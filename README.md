@@ -161,12 +161,12 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
 | `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9] |
-| `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0), `grid_size_m` (at most 10,000 sectors) |
+| `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0) [0.01–100], `grid_size_m` (up to 100,000 m, at most 10,000 sectors) |
 
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 43 tests
+cd inference_service && python -m pytest     # 48 tests
 dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
 ```
 

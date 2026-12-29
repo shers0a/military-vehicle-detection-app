@@ -8,6 +8,10 @@ from .uploads import read_rgb_image
 
 router = APIRouter(tags=["tactical"])
 
+# Generous for any satellite or aerial image. Without limits, extreme values overflow the grid math.
+MIN_GSD_M_PER_PX, MAX_GSD_M_PER_PX = 0.01, 100
+MAX_GRID_SIZE_M = 100_000
+
 
 # Plain `def` for the same reason as /detect: blocking inference must run in the thread pool.
 @router.post("/tactical-map", response_model=TacticalMapResponse)
@@ -16,8 +20,8 @@ def tactical_map(
     file_t0: UploadFile = File(...),
     file_t1: UploadFile = File(...),
     confidence_threshold: float | None = Form(None, ge=0, le=1),
-    gsd_m_per_px: float | None = Form(None, gt=0, allow_inf_nan=False),
-    grid_size_m: float | None = Form(None, gt=0, allow_inf_nan=False),
+    gsd_m_per_px: float | None = Form(None, ge=MIN_GSD_M_PER_PX, le=MAX_GSD_M_PER_PX),
+    grid_size_m: float | None = Form(None, gt=0, le=MAX_GRID_SIZE_M),
 ):
     settings = get_settings()
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
