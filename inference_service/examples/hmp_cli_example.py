@@ -51,6 +51,10 @@ def main():
     diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
         points_t0, points_t1, img_w, img_h, settings.default_gsd_m_per_px, settings.default_grid_size_m
     )
+    sector_px = settings.default_grid_size_m / settings.default_gsd_m_per_px
+    covered = tactical.find_covered_sectors(aligned.overlap, img_w, img_h, bins_x, bins_y, sector_px)
+    # NaN (left blank in the plot) where T1 mostly does not see the sector: unknown, not "no change".
+    diff_matrix = np.where(covered | (diff_matrix != 0), diff_matrix, np.nan)
     total_area_ha, density = tactical.calculate_density(
         len(points_t1), aligned.overlap_area_px, settings.default_gsd_m_per_px
     )
