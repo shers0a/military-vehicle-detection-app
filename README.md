@@ -1,6 +1,7 @@
 # Military Vehicle Detection & Change Analysis
 
 [![CI](https://github.com/shers0a/military-vehicle-detection-app/actions/workflows/ci.yml/badge.svg)](https://github.com/shers0a/military-vehicle-detection-app/actions/workflows/ci.yml)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 Detects and classifies military vehicles in high-resolution satellite imagery, and maps
 where vehicles **arrived or left** between two acquisitions of the same area.
@@ -193,6 +194,15 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
   imagery as an early-warning layer, then confirm flagged areas with high-resolution imagery.
   At 10 m/px individual vehicles are not visible, so this needs a separate change-detection
   model, PostGIS storage and scheduled jobs. It is **not implemented yet**.
+
+## License
+
+The code is licensed under the [GNU Affero General Public License v3.0](LICENSE)
+(`AGPL-3.0-only`), which fits its main dependency: Ultralytics YOLO is AGPL-3.0 too. If you
+run a modified version for others over a network, you must offer them its source code.
+
+The license covers the code only. The MVRSD dataset and the Google Earth imagery, including
+the satellite images in this README's screenshots, belong to their owners.
 
 ## Credits
 
