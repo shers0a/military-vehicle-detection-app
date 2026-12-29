@@ -26,7 +26,12 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Military Vehicle Detection Inference Service", lifespan=lifespan)
+    app = FastAPI(
+        title="Military Vehicle Detection Inference Service",
+        description="[Source code](https://github.com/shers0a/military-vehicle-detection-app)",
+        license_info={"name": "AGPL-3.0-only", "url": "https://www.gnu.org/licenses/agpl-3.0.html"},
+        lifespan=lifespan,
+    )
     app.include_router(meta.router, prefix="/api/v1")
     app.include_router(detect.router, prefix="/api/v1")
     app.include_router(tactical.router, prefix="/api/v1")
