@@ -9,7 +9,7 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
     public const int MinVehiclesToHighlight = 5;
 
     /// <summary>A photo that shows less of a square does not replace an older one that shows more.</summary>
-    private const double MostlySeen = 0.5;
+    internal const double MostlySeen = 0.5;
 
     public async Task<int> SaveAsync(Analysis analysis, CancellationToken ct = default)
     {
@@ -90,7 +90,7 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
         var inSight = current.Values.SelectMany(s => vehicles[s.Id]).ToList();
 
         return new WorldMapState(
-            [.. current.Values.Select(s => new KnownSquare(s.X, s.Y, s.TakenOn, s.ObservedHa, s.ObservedRatio, Military(s)))],
+            [.. current.Values.Select(s => ToKnown(s, Military))],
             FindAreas(current, bySquare, Military),
             await FindMovementsAsync(db, current, bySquare, ct),
             inSight.Where(v => v.IsMilitary).GroupBy(v => v.ClassName).ToDictionary(g => g.Key, g => g.Sum(v => v.Count)),
@@ -99,6 +99,9 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
 
     private sealed record Seen(
         int Id, int X, int Y, double ObservedHa, double ObservedRatio, DateOnly TakenOn, int Position, int AnalysisId, string? Name);
+
+    private static KnownSquare ToKnown(Seen s, Func<Seen, int> military) =>
+        new(s.X, s.Y, s.TakenOn, s.ObservedHa, s.ObservedRatio, military(s));
 
     /// <summary>The newest one that shows most of the square, otherwise the one that shows the most of it.</summary>
     private static Seen Best(IEnumerable<Seen> sameSquare)
@@ -115,8 +118,7 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
         var areas = new List<HighlightedArea>();
         while (left.Count > 0)
         {
-            // Collects everything that touches the first square, corners included. X is not wrapped here,
-            // so that an area across the 180 degree meridian stays in one piece.
+            // Collects everything that touches the first square, corners included.
             var first = left.First();
             left.Remove(first);
             List<(int X, int Y)> squares = [first];
@@ -126,10 +128,10 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
                 {
                     for (var dy = -1; dy <= 1; dy++)
                     {
-                        var (x, y) = (squares[i].X + dx, squares[i].Y + dy);
-                        if (left.Remove((WebMap.Wrap(x), y)))
+                        var neighbour = (WebMap.Wrap(squares[i].X + dx), squares[i].Y + dy);
+                        if (left.Remove(neighbour))
                         {
-                            squares.Add((x, y));
+                            squares.Add(neighbour);
                         }
                     }
                 }
@@ -138,20 +140,18 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
             areas.Add(Describe(squares, current, bySquare, military));
         }
 
-        return [.. areas.OrderByDescending(a => a.DensityPerHa).ThenByDescending(a => a.Military)];
+        return [.. areas.OrderByDescending(a => a.PeakDensityPerHa).ThenByDescending(a => a.Military)];
     }
 
     private static HighlightedArea Describe(
         List<(int X, int Y)> squares, Dictionary<(int X, int Y), Seen> current, Dictionary<(int X, int Y), List<Seen>> bySquare,
         Func<Seen, int> military)
     {
-        var known = squares.Select(s => current[(WebMap.Wrap(s.X), s.Y)]).ToList();
-        var vehicles = known.Sum(military);
-        // A few vehicles on a thin strip at the edge of a photo would otherwise look like the densest place on Earth.
-        var ground = known.Sum(s => Math.Max(s.ObservedHa, MostlySeen * WebMap.AreaHa(s.Y)));
+        var known = squares.Select(s => current[s]).ToList();
+        var densest = known.Select(s => ToKnown(s, military)).MaxBy(s => s.DensityPerHa)!;
 
         var history = squares
-            .SelectMany(s => bySquare[(WebMap.Wrap(s.X), s.Y)].GroupBy(seen => seen.TakenOn).Select(day => Best(day)))
+            .SelectMany(s => bySquare[s].GroupBy(seen => seen.TakenOn).Select(day => Best(day)))
             .GroupBy(s => s.TakenOn)
             .OrderBy(day => day.Key)
             .Select(day => new AreaOnDate(day.Key, day.Sum(military), day.Sum(s => s.ObservedRatio) / squares.Count))
@@ -159,9 +159,8 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
 
         return new HighlightedArea(
             known.Where(s => s.Name is not null).MaxBy(s => s.TakenOn)?.Name,
-            WebMap.West(squares.Min(s => s.X)), WebMap.North(squares.Max(s => s.Y) + 1),
-            WebMap.West(squares.Max(s => s.X) + 1), WebMap.North(squares.Min(s => s.Y)),
-            vehicles, vehicles / ground, known.Max(s => s.TakenOn), known.Min(s => s.TakenOn), history);
+            (WebMap.North(densest.Y) + WebMap.North(densest.Y + 1)) / 2, (WebMap.West(densest.X) + WebMap.West(densest.X + 1)) / 2,
+            known.Sum(military), densest.DensityPerHa, squares.Count, known.Max(s => s.TakenOn), history);
     }
 
     /// <summary>Only the movement that led to what the map shows now: older comparisons of a square are

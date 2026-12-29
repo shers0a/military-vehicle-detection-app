@@ -136,9 +136,19 @@ public sealed class WorldMapServiceTests : IDisposable
 
         Assert.Equal([20, 14], areas.Select(a => a.Military)); // 4 vehicles are within the noise
         Assert.Equal(["", "Depot"], areas.Select(a => a.Name ?? ""));
-        Assert.Equal(20 / WebMap.AreaHa(Y), areas[0].DensityPerHa, 6);
-        Assert.Equal((WebMap.West(X), WebMap.West(X + 2)), (areas[1].West, areas[1].East));
-        Assert.Equal((WebMap.North(Y + 2), WebMap.North(Y)), (areas[1].South, areas[1].North));
+        Assert.Equal(20 / WebMap.AreaHa(Y), areas[0].PeakDensityPerHa, 6);
+        Assert.Equal(2, areas[1].SquareCount);
+        Assert.Equal(Middle(X + 1, Y + 1), (areas[1].Latitude, areas[1].Longitude)); // the densest square
+    }
+
+    [Fact]
+    public async Task AFullYardIsNotHiddenByTheOrdinaryGroundAroundIt()
+    {
+        // Like Anniston in 2025: one square with 29 vehicles, and its neighbours just above the noise.
+        await SaveDetection(2025, "Yard", Cell(X, Y, 29), Cell(X, Y + 1, 5), Cell(X - 1, Y + 2, 9), Cell(X, Y + 2, 8));
+        await SaveDetection(2025, "Smaller", Cell(X + 50, Y, 20));
+
+        Assert.Equal(["Yard", "Smaller"], (await _map.GetStateAsync(Today)).Areas.Select(a => a.Name));
     }
 
     [Fact]
@@ -146,7 +156,9 @@ public sealed class WorldMapServiceTests : IDisposable
     {
         await SaveDetection(2025, Cell(X, Y, 5, ratio: 0.02), Cell(X + 50, Y, 15));
 
-        Assert.Equal([15, 5], (await _map.GetStateAsync(Today)).Areas.Select(a => a.Military));
+        var state = await _map.GetStateAsync(Today);
+        Assert.Equal([15, 5], state.Areas.Select(a => a.Military));
+        Assert.Equal(2 * 5 / WebMap.AreaHa(Y), state.Squares.Single(s => s.X == X).DensityPerHa, 6);
     }
 
     [Fact]
@@ -156,8 +168,7 @@ public sealed class WorldMapServiceTests : IDisposable
 
         var area = Assert.Single((await _map.GetStateAsync(Today)).Areas);
 
-        Assert.Equal(20, area.Military);
-        Assert.Equal(2 * 360.0 / WebMap.SquaresAround, area.East - area.West, 9);
+        Assert.Equal((20, 2), (area.Military, area.SquareCount));
     }
 
     [Fact]

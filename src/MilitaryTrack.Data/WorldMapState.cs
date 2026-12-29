@@ -14,21 +14,21 @@ public sealed record WorldMapState(
     public DateOnly? Oldest => Squares.Count == 0 ? null : Squares.Min(s => s.TakenOn);
 }
 
-public sealed record KnownSquare(int X, int Y, DateOnly TakenOn, double ObservedHa, double ObservedRatio, int Military);
-
-/// <summary>Neighbouring squares with many military vehicles. East is above 180 across the 180 degree meridian.</summary>
-public sealed record HighlightedArea(
-    string? Name,
-    double West, double South, double East, double North,
-    int Military,
-    double DensityPerHa,
-    DateOnly Newest,
-    DateOnly Oldest,
-    IReadOnlyList<AreaOnDate> History)
+public sealed record KnownSquare(int X, int Y, DateOnly TakenOn, double ObservedHa, double ObservedRatio, int Military)
 {
-    public double Latitude => (South + North) / 2;
-    public double Longitude => (West + East) / 2;
+    /// <summary>Military vehicles per hectare seen, but at least half of the square counts as seen: two vehicles on
+    /// a thin strip at the edge of a photo would otherwise look like the densest place on Earth.</summary>
+    public double DensityPerHa => Military / Math.Max(ObservedHa, WorldMapService.MostlySeen * WebMap.AreaHa(Y));
 }
+
+/// <summary>Neighbouring squares with many military vehicles.</summary>
+/// <param name="Latitude">Middle of the densest square, like Longitude.</param>
+/// <param name="PeakDensityPerHa">Military vehicles per hectare in the densest square. An average over the area
+/// would hide a full yard next to ordinary ground.</param>
+/// <param name="SquareCount">How many squares belong to the area.</param>
+public sealed record HighlightedArea(
+    string? Name, double Latitude, double Longitude, int Military, double PeakDensityPerHa, int SquareCount,
+    DateOnly Newest, IReadOnlyList<AreaOnDate> History);
 
 /// <param name="SeenRatio">Share of the area that the photos of this date show. Counts are comparable only if it is similar.</param>
 public sealed record AreaOnDate(DateOnly TakenOn, int Military, double SeenRatio);

@@ -1,0 +1,344 @@
+@page "/world-map"
+@implements IAsyncDisposable
+@inject WorldMapService Map
+@inject IConfiguration Configuration
+@inject IJSRuntime JS
+@inject ILogger<WorldMap> Logger
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<PageTitle>World Map</PageTitle>
+
+<h1>World Map</h1>
+<p class="map-intro">
+    The latest known state of every place you have analysed and saved. Ground without a coloured or outlined square has
+    not been seen: that means unknown, not empty.
+</p>
+
+@if (_error is not null)
+{
+    <p class="map-error">@_error</p>
+}
+
+<div class="map-toolbar">
+    <label>
+        As of
+        <input type="date" value="@_asOf.ToString("yyyy-MM-dd")" @onchange="ChangeDateAsync" />
+    </label>
+    @if (_state is { Newest: { } newest, Oldest: { } oldest })
+    {
+        <span class="map-age">
+            Photos from @(oldest == newest ? Day(newest) : $"{Day(oldest)} to {Day(newest)}"). The newest is @Age(newest).
+        </span>
+    }
+    else if (_state is not null)
+    {
+        <span class="map-age">
+            @(_saved.Count == 0
+                ? "Nothing is saved yet. Analyse a GeoTIFF and choose “Save to map”."
+                : "No saved photo is that old.")
+        </span>
+    }
+</div>
+
+@if (_state is not null)
+{
+    <div class="tiles">
+        <div class="tile"><div class="tile-value">@_state.MilitaryVehicles.ToString("N0")</div><div class="tile-label">Military vehicles</div></div>
+        <div class="tile"><div class="tile-value">@_state.ObservedHa.ToString("N1") ha</div><div class="tile-label">Ground seen</div></div>
+        <div class="tile"><div class="tile-value">@_state.Areas.Count</div><div class="tile-label">Areas with many vehicles</div></div>
+        <div class="tile"><div class="tile-value">@(_state.Movements.Count == 0 ? "–" : $"+{_state.Movements.Count(m => m.Arrived)} / −{_state.Movements.Count(m => !m.Arrived)}")</div><div class="tile-label">Arrived / left, latest comparisons</div></div>
+    </div>
+}
+
+<div class="map-layout">
+    <div>
+        <div class="map-box" @ref="_box"></div>
+        <div class="legend" aria-label="Legend">
+            <span class="legend-title">Military vehicles per hectare</span>
+            <span><i class="swatch" style="background: #6b72800d"></i>seen, none</span>
+            <span><i class="swatch" style="background: #d3c3ecb3"></i>under 3</span>
+            <span><i class="swatch" style="background: #a98ad8b3"></i>3–6</span>
+            <span><i class="swatch" style="background: #7c4dbdb3"></i>6–12</span>
+            <span><i class="swatch" style="background: #4a1a8cb3"></i>12 or more</span>
+            <span><i class="dot" style="background: #b91c1c"></i>arrived</span>
+            <span><i class="dot dot-left"></i>left</span>
+        </div>
+    </div>
+
+    <div class="map-side">
+        @if (_state is not null)
+        {
+            <h3>Areas with the most vehicles</h3>
+            @if (_state.Areas.Count == 0)
+            {
+                <p class="map-hint">None with at least @WorldMapService.MinVehiclesToHighlight military vehicles in one square.</p>
+            }
+            else
+            {
+                <ol class="areas">
+                    @foreach (var (area, rank) in _state.Areas.Take(MaxAreas).Select((a, i) => (a, i + 1)))
+                    {
+                        <li @key="(area.Latitude, area.Longitude)">
+                            <button class="area-button" @onclick="() => ZoomAsync(area.Latitude, area.Longitude)" title="Show on the map">
+                                <span class="area-rank">@rank</span>
+                                <span>
+                                    <strong>@(area.Name ?? Coordinates.Format(area.Latitude, area.Longitude))</strong><br />
+                                    @area.Military vehicles, up to @area.PeakDensityPerHa.ToString("0.0") per ha<br />
+                                    Photo of @Day(area.Newest)
+                                </span>
+                            </button>
+                            @if (area.History.Count > 1)
+                            {
+                                <details>
+                                    <summary>@area.History.Count dates</summary>
+                                    <table class="map-table">
+                                        <thead><tr><th>Photo</th><th>Vehicles</th><th>Area seen</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var day in area.History)
+                                            {
+                                                <tr><td>@Day(day.TakenOn)</td><td>@day.Military</td><td>@day.SeenRatio.ToString("P0")</td></tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </details>
+                            }
+                        </li>
+                    }
+                </ol>
+                @if (_state.Areas.Count > MaxAreas)
+                {
+                    <p class="map-hint">The first @MaxAreas of @_state.Areas.Count. All are on the map.</p>
+                }
+            }
+            <p class="map-hint">Counts come from the model: it misses some vehicles, and busy industrial ground can look like a small yard.</p>
+
+            @if (_state.MilitaryByClass.Count > 0)
+            {
+                <h3>By class</h3>
+                <table class="map-table">
+                    <tbody>
+                        @foreach (var (name, count) in _state.MilitaryByClass.OrderByDescending(c => c.Value))
+                        {
+                            <tr><td>@name.Replace('_', ' ')</td><td>@count</td></tr>
+                        }
+                        <tr class="civilian"><td>Civilian, not counted above</td><td>@_state.CivilianVehicles</td></tr>
+                    </tbody>
+                </table>
+            }
+        }
+    </div>
+</div>
+
+@if (_saved.Count > 0)
+{
+    <h3>Saved analyses (@_saved.Count)</h3>
+    <div class="saved-list">
+        <table class="map-table">
+            <thead><tr><th>Name</th><th>Photos</th><th>Military vehicles</th><th>Arrived / left</th><th></th></tr></thead>
+            <tbody>
+                <Virtualize Items="_saved" Context="item" ItemSize="38" SpacerElement="tr">
+                    <tr @key="item.Id">
+                        <td>@(item.Name ?? Coordinates.Format(item.Latitude, item.Longitude))</td>
+                        <td title="@string.Join(" → ", item.Photos.Select(p => p.FileName))">@string.Join(" → ", item.Photos.Select(p => Day(p.TakenOn)))</td>
+                        <td>@string.Join(" → ", item.Photos.Select(p => p.Military))</td>
+                        <td>@(item.IsComparison ? $"+{item.Arrived} / −{item.Left}" : "")</td>
+                        <td class="saved-actions">
+                            @if (_deleting == item.Id)
+                            {
+                                <span>Delete for good?</span>
+                                <button class="danger" @onclick="() => DeleteAsync(item.Id)">Delete</button>
+                                <button @onclick="() => _deleting = null">Keep</button>
+                            }
+                            else
+                            {
+                                <button @onclick="() => ZoomAsync(item.Latitude, item.Longitude)">Show</button>
+                                <button @onclick="() => _deleting = item.Id">Delete…</button>
+                            }
+                        </td>
+                    </tr>
+                </Virtualize>
+            </tbody>
+        </table>
+    </div>
+}
+
+<style>
+    .content:has(.map-layout) { max-width: none; min-width: 0; }
+    .map-intro { max-width: 60rem; margin-top: 0; }
+    .map-error { padding: 0.6rem 1rem; border-radius: 6px; background: #fdecea; color: #b32121; }
+    .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+    .map-age, .map-hint { font-size: 0.85rem; color: #566070; }
+    .tiles { display: flex; flex-wrap: wrap; gap: 2rem; margin: 1rem 0; }
+    .tile-value { font-size: 1.6rem; font-weight: 700; }
+    .tile-label { font-size: 0.8rem; color: #566070; }
+    .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
+    .map-side h3:first-child { margin-top: 0; }
+    .map-box { height: 34rem; border: 1px solid #d7dbe2; border-radius: 8px; background: #e6e9ef; isolation: isolate; }
+    .map-notice { background: #fff8e1; color: #8a6d00; padding: 0.4rem 0.7rem; border-radius: 4px; }
+    .area-marker span {
+        display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+        background: #1b2430; color: #fff; border: 2px solid #fff; font: 700 12px system-ui, sans-serif; box-shadow: 0 1px 4px #0006;
+    }
+    .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-top: 0.6rem; font-size: 0.85rem; }
+    .legend-title { font-weight: 600; }
+    .legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+    .swatch { width: 1rem; height: 1rem; border: 1px solid #6b7280; border-radius: 2px; }
+    .dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; box-sizing: border-box; }
+    .dot-left { border: 3px solid #1d4ed8; background: #fff; }
+    .areas { list-style: none; margin: 0; padding: 0; max-height: 24rem; overflow-y: auto; }
+    .areas li { border-bottom: 1px solid #d7dbe2; padding: 0.3rem 0; }
+    .area-button { display: flex; gap: 0.6rem; width: 100%; text-align: left; border: 0; background: none; padding: 0.3rem; cursor: pointer; border-radius: 6px; font-size: 0.9rem; overflow-wrap: anywhere; }
+    .area-button:hover { background: #e6e9ef; }
+    .area-rank { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #1b2430; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 700; }
+    .areas details { margin: 0 0 0.4rem 2.4rem; font-size: 0.85rem; }
+    .map-table { border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    .map-table th, .map-table td { border-bottom: 1px solid #d7dbe2; padding: 0.35rem 0.8rem 0.35rem 0; text-align: left; }
+    .map-table .civilian { color: #566070; }
+    .saved-list { max-height: 24rem; overflow-y: auto; }
+    .saved-list table { width: 100%; }
+    .saved-actions { white-space: nowrap; }
+    .saved-actions button { cursor: pointer; }
+    .saved-actions .danger { background: #b32121; color: #fff; border: 1px solid #b32121; border-radius: 3px; }
+    @@media (max-width: 1100px) { .map-layout { grid-template-columns: minmax(0, 1fr); } }
+</style>
+
+@code {
+    private const int MaxAreas = 20;
+
+    private ElementReference _box;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _drawn;
+
+    private DateOnly _asOf = Today;
+    private WorldMapState? _state;
+    private List<SavedAnalysis> _saved = [];
+    private int? _deleting;
+    private string? _error;
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+
+    private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd");
+
+    private string Age(DateOnly newest)
+    {
+        var days = _asOf.DayNumber - newest.DayNumber;
+        return days switch
+        {
+            0 => "from that day",
+            < 60 => $"{days} days old",
+            < 730 => $"{days / 30} months old",
+            _ => $"{days / 365} years old",
+        };
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/WorldMap.razor.js");
+            _drawn = await _module.InvokeAsync<IJSObjectReference>("create", _box,
+                Configuration["Map:TileUrl"], Configuration["Map:Attribution"]);
+        }
+        catch (JSException ex)
+        {
+            Logger.LogError(ex, "The map could not be drawn");
+            _error = "The map could not be drawn in this browser. The numbers are still right.";
+        }
+
+        await LoadAsync(fit: true);
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync(bool fit = false)
+    {
+        var asOf = _asOf;
+        try
+        {
+            var state = await Map.GetStateAsync(asOf);
+            var saved = await Map.ListAsync();
+            if (asOf != _asOf)
+            {
+                return; // another date was chosen meanwhile
+            }
+
+            (_state, _saved) = (state, [.. saved]);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "The saved analyses could not be read");
+            _error = $"The saved analyses could not be read: {ex.Message}";
+            return;
+        }
+
+        if (_drawn is not null)
+        {
+            await _drawn.InvokeVoidAsync("show", new
+            {
+                Squares = _state.Squares.Select(s => new
+                {
+                    West = WebMap.West(s.X), East = WebMap.West(s.X + 1), North = WebMap.North(s.Y), South = WebMap.North(s.Y + 1),
+                    s.Military, s.DensityPerHa, s.ObservedRatio, s.TakenOn,
+                }),
+                _state.Areas,
+                _state.Movements,
+            }, fit);
+        }
+    }
+
+    private async Task ChangeDateAsync(ChangeEventArgs e)
+    {
+        // An emptied field means today, as when the page opens.
+        _asOf = DateOnly.TryParse(e.Value as string, System.Globalization.CultureInfo.InvariantCulture, out var date) ? date : Today;
+        await LoadAsync();
+    }
+
+    private async Task ZoomAsync(double latitude, double longitude)
+    {
+        if (_drawn is not null)
+        {
+            await _drawn.InvokeVoidAsync("zoomTo", latitude, longitude);
+        }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        _deleting = null;
+        try
+        {
+            await Map.DeleteAsync(id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Deleting analysis {Id} failed", id);
+            _error = $"The analysis could not be deleted: {ex.Message}";
+        }
+
+        await LoadAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_drawn is not null)
+            {
+                await _drawn.InvokeVoidAsync("dispose");
+                await _drawn.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser is already gone, and the map with it.
+        }
+    }
+}
