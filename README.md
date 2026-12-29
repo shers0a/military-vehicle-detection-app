@@ -16,12 +16,13 @@ where vehicles **arrived or left** between two acquisitions of the same area.
 Started at the ROSPIN Satellite Data Processing Masterclass 2025 as a single Streamlit
 script, then rebuilt as a two-service application.
 
-![Object detection on a 0.3 m/px satellite tile](docs/images/detection.png)
+![Object detection on a high-resolution satellite tile](docs/images/detection.png)
 
 ## Features
 
 **Object detection.** Upload an image and get bounding boxes, a per-class count and a
-confidence threshold you can tune per request. The five classes are:
+confidence threshold you can tune per request. JPEG, PNG and GeoTIFF files are accepted; for a
+GeoTIFF, the page also shows where it was taken and uses its resolution. The five classes are:
 
 | Class | Example |
 |---|---|
@@ -32,17 +33,20 @@ confidence threshold you can tune per request. The five classes are:
 | `Civilian_Vehicle` | cars and civilian trucks |
 
 **Tactical map (change detection).** Upload two images of the same area (T0 and T1). Every
-military vehicle is reduced to its center point and binned into a grid of 50 m × 50 m ground
-sectors. The map shows `count(T1) − count(T0)` per sector: **red** where vehicles arrived,
-**blue** where they left. It also reports vehicle density per hectare at T1. Civilian
-vehicles are excluded so that ordinary traffic doesn't drown out military movement.
+military vehicle at T0 is matched with the one at the same spot at T1. Those without a match have
+left (**blue**) or arrived (**red**). They are counted per 50 m × 50 m ground sector and listed one
+by one, with their coordinates if T0 is a GeoTIFF. The page also reports vehicle density per
+hectare at T1. Civilian vehicles are excluded so that ordinary traffic doesn't drown out military
+movement.
 
 T1 does not have to match T0 pixel for pixel: it is aligned automatically, even if it is
-shifted, rotated or has a different resolution (up to 2×). Only the ground visible in both
-images is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
+shifted, rotated or has a different resolution. Two GeoTIFFs are aligned by their coordinates, and
+the last few metres are corrected by comparing the ground. Other images are matched by what they
+show, which needs dates that look alike and a resolution within 2×. Only the ground that both images
+have data for is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
 show the same area are refused.
 
-![Tactical map: departures (blue) and arrivals (red) per 50 m sector](docs/images/tactical-map.png)
+![Tactical map: departures (blue) and arrivals (red) per 25 m sector](docs/images/tactical-map.png)
 
 > **About this demo pair.** The dataset has no multi-temporal pairs, so **T1 above is a
 > synthetically edited copy of T0**: six construction vehicles were removed and a row of
@@ -78,7 +82,7 @@ armored 0.733 · construction 0.721.
 </p>
 
 **Dataset:** [MVRSD](https://github.com/baidongls/MVRSD) (Military Vehicle Remote Sensing
-Dataset). It contains 640 × 640 tiles at 0.3 m/px from Google Earth imagery, taken from more
+Dataset). It contains 640 × 640 tiles from Google Earth imagery, taken from more
 than 40 military scenes. This training run used 2,382 tiles for training and 18 for
 validation. The dataset and the trained weights are **not** included in this repository.
 
@@ -100,23 +104,39 @@ flowchart LR
   dependency, so a future CLI or worker can reuse the same typed client.
 - **Sliced inference.** Vehicles are a few dozen pixels wide. SAHI cuts the image into
   overlapping 640 px tiles, runs YOLO on each one and merges the boxes.
+- **Everything is scaled to 0.15 m/px.** The dataset is documented as 0.3 m/px, but cars in its
+  tiles are about 35 px across, which is only possible at 0.12–0.16 m/px. The model misses most
+  vehicles at any other scale, so each image is resized to that resolution before detection. On
+  a real 0.3 m/px aerial photo of a depot with roughly 60 armoured vehicles, this raised the
+  number found from 7 to 45.
 - **Load once, filter per request.** SAHI fixes the confidence threshold when the model is
   constructed. The model therefore loads once at startup with a low floor (0.05), and the
   user's threshold is applied after inference, so it can change per request without
   reloading 50 MB of weights.
+- **GeoTIFF.** `rasterio` reads the position and the resolution on the ground from the file, also
+  for files in degrees or web-map metres. 16-bit images are stretched to 8 bits, and files in
+  degrees are resized to square pixels. Browsers cannot show TIFF, so the service also returns a
+  small JPEG preview.
+- **Match vehicles, don't subtract counts.** The same parked truck can score 0.4 on one date and 0.3
+  on the other, which looked like movement when only the confident detections were counted. A
+  vehicle now counts as moved only if the other date has nothing at its spot, not even a detection
+  at 0.1 or of another class. On 198 vehicles in unchanged tiles that were only relit, this cut the
+  false changes from 32 to 11. Of 72 checks on vehicles that were really removed, 59 were found.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
   FastAPI runs them in its thread pool, and `/health` stays responsive during a long
   detection. A regression test guards this. Ultralytics models are not thread-safe, so a
   single lock serializes access to the shared model.
 - **Weights as a volume, not in the image.** The image contains code only, so a new model
   needs no rebuild and weights never end up in a registry.
-- **Align, or refuse.** Pixels and bytes always differ between two dates, so T1 is placed on
-  T0 with SIFT feature matching and RANSAC. If fewer than 15 matching points agree on one
-  shift, rotation and scale, the pair is rejected before any inference runs. Detection still
-  uses the original images; only the vehicle positions are moved.
-- **Validation at the edge.** Out-of-range parameters are rejected with 422, and non-image or
-  damaged uploads with 400, and images over about 179 megapixels with 413. The .NET client turns FastAPI's validation errors into readable messages
-  for the UI.
+- **Align, or refuse.** Pixels and bytes always differ between two dates. With coordinates, T1 is
+  placed by them, and edges in many small areas then vote on a correction of up to 12 m. If no
+  correction clearly wins, the coordinates are used as they are, with a warning. Without
+  coordinates, SIFT feature matching and RANSAC place T1, and the pair is rejected if fewer than
+  15 points agree on one shift, rotation and scale. Detection still uses the original images;
+  only the vehicle positions are moved.
+- **Validation at the edge.** Out-of-range parameters are rejected with 422, unsupported or damaged
+  uploads with 400, and images that are too large with 413. Only JPEG, PNG, TIFF, WebP and BMP are
+  opened. The .NET client turns FastAPI's validation errors into readable messages for the UI.
 - **Rendering in the browser.** Boxes and heatmaps are drawn as SVG by Blazor components.
   The API returns only JSON, with no server-side plotting.
 
@@ -160,17 +180,21 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 |---|---|---|
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
-| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9] |
+| `POST` | `/api/v1/preview` | `file`: a JPEG version, plus the size, resolution and position the file states |
+| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9], `gsd_m_per_px` [0.01–100]. Other slice sizes than 640 change the scale the model sees |
 | `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0) [0.01–100], `grid_size_m` (up to 100,000 m, at most 10,000 sectors) |
+
+A GeoTIFF states its own resolution, so `gsd_m_per_px` is ignored for it. Its detections also get a
+latitude and longitude.
 
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 49 tests
-dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
+cd inference_service && python -m pytest     # 112 tests
+dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 
-- **Python:** image alignment, grid and density math, request validation, endpoint behaviour with a fake model
+- **Python:** image scaling, GeoTIFF reading, image alignment, vehicle matching, grid and density math, request validation, endpoint behaviour with a fake model
   (no weights needed), and a regression test proving `/health` answers during a long inference.
 - **.NET:** `InferenceClient` JSON mapping, culture-invariant form fields and error handling,
   using a stub `HttpMessageHandler`.
@@ -180,7 +204,7 @@ dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
 ## Repository layout
 
 ```
-inference_service/       FastAPI service: app/ (routers, detection, alignment, tactical math), tests/, Dockerfile
+inference_service/       FastAPI service: app/ (routers, detection, GeoTIFF, alignment, tactical math), tests/, Dockerfile
 src/MilitaryTrack.Core/  .NET class library: InferenceClient + DTOs
 src/MilitaryTrack.Web/   Blazor Server UI, Dockerfile
 tests/                   .NET tests (xUnit)
@@ -194,12 +218,21 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 ## Limitations & roadmap
 
 - **Small validation split.** See the caveat above.
-- **Alignment is tested on simulated date changes only** (light, noise, resolution, replaced
-  content), because the dataset has no real before/after pairs. Snow, another season or a very
-  different camera angle may cause a valid pair to be refused.
-- **Pixel grid, not geographic coordinates.** The resolution of T0 is entered by hand and the
-  map has no real-world position. Georeferenced input (GeoTIFF) and a map view
-  are natural next steps.
+- **The resolution must be right, and 0.35 m/px or finer.** Coarser images get a warning, because
+  most vehicles are missed. Two dates must be within 2× of each other: a coarser one shows fewer
+  vehicles, which would look like departures. One request covers at most about 1.4 km².
+- **Some movement is false.** About one change per 12 to 20 vehicles was reported on unchanged
+  tiles with a different light or crop. Two files of the same photo, one 16-bit and one 8-bit, also differ a little.
+- **The model has only seen military yards.** On a full 600 m scene of the depot above, about 23 of
+  the 56 vehicles reported as left were treetops, and some were ordinary cars. It also misses roughly
+  a quarter of the armoured vehicles and often gives them the wrong class. Prefer images cropped to
+  the yard; more training data is the way to fix this.
+- **Alignment was tested on six real pairs of aerial photos** of two US military yards, one to four
+  years apart. With coordinates, all six aligned; on parts of them 150 m wide or more, about 1% of
+  the corrections were over 2 m off. Without coordinates, the two pairs that compare autumn with
+  summer were refused, and small areas often are too. Snow and steep camera angles were not tested.
+- **No map view yet.** GeoTIFF files give real positions, but the results are not drawn on a map.
+  For other formats, the resolution is entered by hand and the position is unknown.
 - **Synchronous CPU inference** is fine for single tiles. Large mosaics would need a GPU,
   batching and a background job queue.
 - **Wide-area monitoring (Phase 2).** The idea is to watch large areas with free Sentinel-2

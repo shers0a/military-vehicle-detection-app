@@ -7,6 +7,7 @@ public sealed class DetectionOptions
     public double? ConfidenceThreshold { get; set; }
     public int? SliceSize { get; set; }
     public double? OverlapRatio { get; set; }
+    public double? GsdMPerPx { get; set; }
 }
 
 public sealed class Detection
@@ -20,6 +21,13 @@ public sealed class Detection
     /// <summary>[x_min, y_min, x_max, y_max] in original image pixel coordinates.</summary>
     [JsonPropertyName("bbox")]
     public double[] Bbox { get; set; } = [];
+
+    /// <summary>Of the box center; null if the file has no coordinates.</summary>
+    [JsonPropertyName("latitude")]
+    public double? Latitude { get; set; }
+
+    [JsonPropertyName("longitude")]
+    public double? Longitude { get; set; }
 }
 
 public sealed class DetectionResult
@@ -44,4 +52,13 @@ public sealed class DetectionResult
 
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }
+
+    [JsonPropertyName("gsd_m_per_px")]
+    public double GsdMPerPx { get; set; }
+
+    [JsonPropertyName("location")]
+    public GeoLocation? Location { get; set; }
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = [];
 }

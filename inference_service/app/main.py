@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from .config import get_settings
 from .detection import ModelNotAvailableError, load_model
-from .routers import detect, meta, tactical
+from .routers import detect, meta, preview, tactical
 
 logger = logging.getLogger("inference_service")
 
@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(meta.router, prefix="/api/v1")
+    app.include_router(preview.router, prefix="/api/v1")
     app.include_router(detect.router, prefix="/api/v1")
     app.include_router(tactical.router, prefix="/api/v1")
     return app

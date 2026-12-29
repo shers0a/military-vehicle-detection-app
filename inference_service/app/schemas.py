@@ -18,10 +18,30 @@ class ConfigResponse(BaseModel):
     default_grid_size_m: float
 
 
+class GeoLocation(BaseModel):
+    """Where an image lies on Earth, in WGS84 degrees."""
+
+    latitude: float = Field(description="Of the image center")
+    longitude: float = Field(description="Of the image center")
+    bounds: list[float] = Field(description="[west, south, east, north]; west > east if it crosses the 180 degree meridian")
+    crs: str = Field(description="Coordinate system of the file, e.g. EPSG:26916")
+
+
+class PreviewResponse(BaseModel):
+    image_width: int
+    image_height: int
+    gsd_m_per_px: float | None = Field(description="From the file; null if it does not say")
+    location: GeoLocation | None = None
+    jpeg_base64: str = Field(description="The image as JPEG, at most 2000 px wide or tall")
+    warnings: list[str] = []
+
+
 class Detection(BaseModel):
     class_name: str
     confidence: float
     bbox: list[float] = Field(description="[x_min, y_min, x_max, y_max] in original image pixels")
+    latitude: float | None = Field(None, description="Of the box center; null if the file has no coordinates")
+    longitude: float | None = None
 
 
 class DetectResponse(BaseModel):
@@ -32,6 +52,18 @@ class DetectResponse(BaseModel):
     detections: list[Detection]
     model_device: str
     confidence_threshold_applied: float
+    gsd_m_per_px: float
+    location: GeoLocation | None = None
+    warnings: list[str] = []
+
+
+class MovedVehicle(BaseModel):
+    class_name: str
+    confidence: float
+    x: float = Field(description="Center, in T0 pixels")
+    y: float = Field(description="Center, in T0 pixels")
+    latitude: float | None = Field(None, description="Null if T0 has no coordinates")
+    longitude: float | None = None
 
 
 class TacticalMapResponse(BaseModel):
@@ -39,16 +71,25 @@ class TacticalMapResponse(BaseModel):
     image_height: int
     bins_x: int
     bins_y: int
-    diff_matrix: list[list[float | None]] = Field(
-        description="[x][y] = count(T1) - count(T0) per sector of T0; null where T1 covers less than half of the sector"
+    arrived_matrix: list[list[int | None]] = Field(
+        description="[x][y] = vehicles that arrived, per sector of T0; null where T1 covers less than half of the sector"
     )
+    left_matrix: list[list[int | None]] = Field(description="[x][y] = vehicles that left, like arrived_matrix")
+    arrived: list[MovedVehicle] = Field(description="Seen at T1, with nothing at that spot at T0")
+    left: list[MovedVehicle] = Field(description="Seen at T0, with nothing at that spot at T1")
     t0_coverage_ratio: float = Field(description="Share of T0 that T1 also covers, 0-1")
-    alignment_points: int = Field(description="Matching points that agree on how T1 lies over T0")
+    alignment_method: str = Field(
+        description="features: matching points; coordinates: from the files; "
+        "coordinates_corrected: from the files, then corrected by comparing the ground"
+    )
+    alignment_points: int = Field(description="Matching points that agree on how T1 lies over T0 (features only)")
+    alignment_correction_m: float = Field(description="How far the coordinates of T1 were moved")
     points_t0_count: int
     points_t1_count: int
     total_area_ha: float
     density_t1_veh_per_ha: float
     gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
     grid_size_m: float
+    location: GeoLocation | None = Field(None, description="Of T0")
     confidence_threshold_applied: float
     warnings: list[str] = []

@@ -36,8 +36,10 @@ public class InferenceClientTests
             {
               "image_width": 200, "image_height": 100, "total_objects": 1,
               "counts": { "Armored_Fighting_Vehicle": 1 },
-              "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30] } ],
-              "model_device": "cpu", "confidence_threshold_applied": 0.35
+              "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30], "latitude": 33.6, "longitude": -85.9 } ],
+              "model_device": "cpu", "confidence_threshold_applied": 0.35,
+              "gsd_m_per_px": 0.6, "warnings": ["too coarse"],
+              "location": { "latitude": 33.61, "longitude": -85.98, "bounds": [-86, 33, -85, 34], "crs": "EPSG:26916" }
             }
             """);
 
@@ -46,7 +48,26 @@ public class InferenceClientTests
         Assert.Equal(200, result.ImageWidth);
         Assert.Equal(1, result.Counts["Armored_Fighting_Vehicle"]);
         Assert.Equal([10.0, 10, 30, 30], result.Detections.Single().Bbox);
+        Assert.Equal((33.6, -85.9), (result.Detections[0].Latitude, result.Detections[0].Longitude));
+        Assert.Equal((33.61, -85.98), (result.Location!.Latitude, result.Location.Longitude));
+        Assert.Equal([-86.0, 33, -85, 34], result.Location.Bounds);
         Assert.Equal("cpu", result.ModelDevice);
+        Assert.Equal(0.6, result.GsdMPerPx);
+        Assert.Equal(["too coarse"], result.Warnings);
+    }
+
+    [Theory]
+    [InlineData("""{ "image_width": 9000, "gsd_m_per_px": null, "location": null, "jpeg_base64": "/9j/" }""", null, null)]
+    [InlineData("""{ "image_width": 9000, "gsd_m_per_px": 0.3, "location": { "crs": "EPSG:4326" }, "jpeg_base64": "/9j/" }""", 0.3, "EPSG:4326")]
+    public async Task GetPreviewAsync_MapsFilesWithAndWithoutCoordinates(string json, double? gsd, string? crs)
+    {
+        var (client, handler) = CreateClient(HttpStatusCode.OK, json);
+
+        var preview = await client.GetPreviewAsync(FakeImage(), "a.tif");
+
+        Assert.Contains("name=file; filename=a.tif", handler.LastRequestBody);
+        Assert.Equal((9000, "/9j/"), (preview.ImageWidth, preview.JpegBase64));
+        Assert.Equal((gsd, crs), (preview.GsdMPerPx, preview.Location?.Crs));
     }
 
     [Fact]
@@ -54,19 +75,20 @@ public class InferenceClientTests
     {
         var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "counts": {}, "detections": [] }""");
 
-        await client.DetectAsync(FakeImage(), "a.png", new() { ConfidenceThreshold = 0.5, SliceSize = 512 });
+        await client.DetectAsync(FakeImage(), "a.png", new() { ConfidenceThreshold = 0.5, SliceSize = 512, GsdMPerPx = 0.3 });
 
         var body = handler.LastRequestBody!;
         Assert.Contains("name=confidence_threshold", body);
         Assert.Contains("0.5", body); // never "0,5", whatever the server's locale is
         Assert.Contains("name=slice_size", body);
+        Assert.Matches(@"name=gsd_m_per_px\s+0\.3\s", body);
         Assert.DoesNotContain("name=overlap_ratio", body); // unset options are not sent
     }
 
     [Fact]
     public async Task GetTacticalMapAsync_SendsFilesAndSettingsWithTheNamesTheServiceExpects()
     {
-        var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "diff_matrix": [] }""");
+        var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "arrived_matrix": [] }""");
 
         await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png",
             new() { ConfidenceThreshold = 0.45, GsdMPerPx = 0.6, GridSizeM = 25 });
@@ -80,18 +102,27 @@ public class InferenceClientTests
     }
 
     [Fact]
-    public async Task GetTacticalMapAsync_KeepsUncoveredSectorsAsNull()
+    public async Task GetTacticalMapAsync_MapsMovementAndKeepsUncoveredSectorsAsNull()
     {
         var (client, _) = CreateClient(HttpStatusCode.OK, """
-            { "bins_x": 2, "bins_y": 2, "diff_matrix": [[null, null], [0, -2]], "t0_coverage_ratio": 0.5, "alignment_points": 120 }
+            { "bins_x": 2, "bins_y": 2, "arrived_matrix": [[null, null], [0, 1]], "left_matrix": [[null, null], [0, 2]],
+              "arrived": [{ "class_name": "Large_Military_Vehicle", "confidence": 0.7, "x": 12.5, "y": 30, "latitude": 33.6, "longitude": -85.9 }],
+              "left": [{ "class_name": "Small_Military_Vehicle", "confidence": 0.5, "x": 1, "y": 2, "latitude": null, "longitude": null }],
+              "t0_coverage_ratio": 0.5, "alignment_points": 120,
+              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9 }
             """);
 
         var result = await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png");
 
-        Assert.Equal([null, null], result.DiffMatrix[0]); // unknown, not "no change"
-        Assert.Equal([0.0, -2.0], result.DiffMatrix[1]);
+        Assert.Equal([null, null], result.ArrivedMatrix[0]); // unknown, not "no change"
+        Assert.Equal([0, 1], result.ArrivedMatrix[1]);
+        Assert.Equal([0, 2], result.LeftMatrix[1]);
+        var arrived = Assert.Single(result.Arrived);
+        Assert.Equal((12.5, 30, 33.6, -85.9), (arrived.X, arrived.Y, arrived.Latitude, arrived.Longitude));
+        Assert.Null(Assert.Single(result.Left).Latitude);
         Assert.Equal(0.5, result.T0CoverageRatio);
         Assert.Equal(120, result.AlignmentPoints);
+        Assert.Equal(("coordinates_corrected", 1.9), (result.AlignmentMethod, result.AlignmentCorrectionM));
     }
 
     [Fact]

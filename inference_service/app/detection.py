@@ -1,20 +1,48 @@
 import threading
+from collections import Counter
+from dataclasses import dataclass
 
+import cv2
 import numpy as np
 from sahi import AutoDetectionModel
 from sahi.predict import get_sliced_prediction
 
 from .config import Settings
 
-EXCLUDED_FROM_TACTICAL_POINTS = {"Civilian_Vehicle"}
+CIVILIAN_CLASSES = {"Civilian_Vehicle"}
 
 # One model instance is shared by every request, and Ultralytics YOLO models are not
 # thread-safe. Endpoints run in a thread pool, so inferences must take turns.
 _inference_lock = threading.Lock()
 
 
+MIN_SIDE_PX = 640  # the tile size the model was trained on
+PADDING_GRAY = 114  # the value YOLO itself pads with
+
+
 class ModelNotAvailableError(RuntimeError):
     pass
+
+
+class AreaTooLargeError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class FoundObject:
+    class_name: str
+    confidence: float
+    bbox: tuple[float, float, float, float]  # x_min, y_min, x_max, y_max in original image pixels
+
+    @property
+    def center(self) -> tuple[float, float]:
+        x1, y1, x2, y2 = self.bbox
+        return (x1 + x2) / 2, (y1 + y2) / 2
+
+    @property
+    def size(self) -> float:
+        x1, y1, x2, y2 = self.bbox
+        return min(x2 - x1, y2 - y1)
 
 
 def load_model(settings: Settings) -> AutoDetectionModel:
@@ -47,30 +75,75 @@ def run_sliced_detection(image_np: np.ndarray, model: AutoDetectionModel, slice_
         )
 
 
-def filter_by_confidence(result, confidence_threshold: float):
-    return [
-        obj
-        for obj in result.object_prediction_list
-        if obj.score.value >= confidence_threshold
-    ]
+def find_objects(
+    image: np.ndarray, gsd_m_per_px: float, model, slice_size: int, overlap_ratio: float, settings: Settings
+) -> list[FoundObject]:
+    """Detects at the resolution the model was trained at, whatever the resolution of the image.
+    Boxes come back in the pixels of the original image."""
+    check_size(image, gsd_m_per_px, settings)
+    h, w = image.shape[:2]
+    scaled = _scale(image, gsd_m_per_px / settings.model_gsd_m_per_px)
+    # Exact per-axis factors: the scaled size is rounded to whole pixels.
+    scale_x, scale_y = scaled.shape[1] / w, scaled.shape[0] / h
+
+    result = run_sliced_detection(_pad(scaled), model, slice_size, overlap_ratio)
+
+    objects = []
+    for prediction in result.object_prediction_list:
+        x1, y1, x2, y2 = prediction.bbox.to_xyxy()
+        box = (max(x1 / scale_x, 0), max(y1 / scale_y, 0), min(x2 / scale_x, w), min(y2 / scale_y, h))
+        if box[0] < box[2] and box[1] < box[3]:  # not entirely in the padding
+            objects.append(FoundObject(prediction.category.name, float(prediction.score.value), box))
+    return objects
 
 
-def get_class_counts(predictions) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for obj in predictions:
-        counts[obj.category.name] = counts.get(obj.category.name, 0) + 1
-    return counts
+def check_size(image: np.ndarray, gsd_m_per_px: float, settings: Settings):
+    h, w = image.shape[:2]
+    factor = gsd_m_per_px / settings.model_gsd_m_per_px
+    # Including the padding, which can be far larger than a very thin image itself.
+    megapixels = max(w * factor, MIN_SIDE_PX) * max(h * factor, MIN_SIDE_PX) / 1e6
+    if megapixels > settings.max_detection_megapixels:
+        raise AreaTooLargeError(
+            f"The image covers {w * gsd_m_per_px:.0f} x {h * gsd_m_per_px:.0f} m, too much for one request: "
+            f"{megapixels:.0f} megapixels at the {settings.model_gsd_m_per_px:g} m/px the model needs "
+            f"(at most {settings.max_detection_megapixels:g}). Use a smaller area, or check the resolution."
+        )
 
 
-def extract_vehicle_points(predictions, exclude_classes: set[str] = EXCLUDED_FROM_TACTICAL_POINTS) -> np.ndarray:
-    coord = []
-    for obj in predictions:
-        if obj.category.name not in exclude_classes:
-            bbox = obj.bbox.to_xyxy()
-            center_x = (bbox[0] + bbox[2]) / 2
-            center_y = (bbox[1] + bbox[3]) / 2
-            coord.append([center_x, center_y])
+def coarse_image_warning(gsd_m_per_px: float, settings: Settings, name: str = "The image") -> str | None:
+    if gsd_m_per_px <= settings.coarse_gsd_m_per_px:
+        return None
+    return (
+        f"{name} is too coarse for reliable counts ({gsd_m_per_px:.2g} m/px, the model needs "
+        f"{settings.coarse_gsd_m_per_px:g} or finer). Most vehicles are probably missed."
+    )
 
-    if not coord:
-        return np.empty((0, 2))
-    return np.array(coord)
+
+def _scale(image: np.ndarray, factor: float) -> np.ndarray:
+    if abs(factor - 1) < 0.02:
+        return image
+    h, w = image.shape[:2]
+    size = (max(1, round(w * factor)), max(1, round(h * factor)))
+    return cv2.resize(image, size, interpolation=cv2.INTER_CUBIC if factor > 1 else cv2.INTER_AREA)
+
+
+def _pad(image: np.ndarray) -> np.ndarray:
+    """YOLO enlarges small inputs to its fixed size, which would change the scale again."""
+    h, w = image.shape[:2]
+    if min(h, w) >= MIN_SIDE_PX:
+        return image
+    padded = np.full((max(h, MIN_SIDE_PX), max(w, MIN_SIDE_PX), 3), PADDING_GRAY, dtype=np.uint8)
+    padded[:h, :w] = image
+    return padded
+
+
+def filter_by_confidence(objects: list[FoundObject], confidence_threshold: float) -> list[FoundObject]:
+    return [obj for obj in objects if obj.confidence >= confidence_threshold]
+
+
+def get_class_counts(objects: list[FoundObject]) -> dict[str, int]:
+    return dict(Counter(obj.class_name for obj in objects))
+
+
+def is_military(obj: FoundObject) -> bool:
+    return obj.class_name not in CIVILIAN_CLASSES

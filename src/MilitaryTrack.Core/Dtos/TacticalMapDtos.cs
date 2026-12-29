@@ -9,6 +9,29 @@ public sealed class TacticalMapOptions
     public double? GridSizeM { get; set; }
 }
 
+public sealed class MovedVehicle
+{
+    [JsonPropertyName("class_name")]
+    public string ClassName { get; set; } = "";
+
+    [JsonPropertyName("confidence")]
+    public double Confidence { get; set; }
+
+    /// <summary>Center, in T0 pixels.</summary>
+    [JsonPropertyName("x")]
+    public double X { get; set; }
+
+    [JsonPropertyName("y")]
+    public double Y { get; set; }
+
+    /// <summary>Null if T0 has no coordinates.</summary>
+    [JsonPropertyName("latitude")]
+    public double? Latitude { get; set; }
+
+    [JsonPropertyName("longitude")]
+    public double? Longitude { get; set; }
+}
+
 public sealed class TacticalMapResult
 {
     [JsonPropertyName("image_width")]
@@ -23,16 +46,34 @@ public sealed class TacticalMapResult
     [JsonPropertyName("bins_y")]
     public int BinsY { get; set; }
 
-    /// <summary>diff_matrix[x][y] = count(T1) - count(T0) for that grid cell, or null where
+    /// <summary>arrived_matrix[x][y] = vehicles that arrived in that grid cell, or null where
     /// T1 covers less than half of the cell, so the change is unknown.</summary>
-    [JsonPropertyName("diff_matrix")]
-    public double?[][] DiffMatrix { get; set; } = [];
+    [JsonPropertyName("arrived_matrix")]
+    public int?[][] ArrivedMatrix { get; set; } = [];
+
+    [JsonPropertyName("left_matrix")]
+    public int?[][] LeftMatrix { get; set; } = [];
+
+    [JsonPropertyName("arrived")]
+    public List<MovedVehicle> Arrived { get; set; } = [];
+
+    [JsonPropertyName("left")]
+    public List<MovedVehicle> Left { get; set; } = [];
 
     /// <summary>Share of T0 that T1 also covers, 0-1.</summary>
     [JsonPropertyName("t0_coverage_ratio")]
     public double T0CoverageRatio { get; set; }
 
-    /// <summary>Matching points that agree on how T1 lies over T0; more means a safer alignment.</summary>
+    /// <summary>"features", "coordinates" (from the files) or "coordinates_corrected".</summary>
+    [JsonPropertyName("alignment_method")]
+    public string AlignmentMethod { get; set; } = "";
+
+    /// <summary>How far the coordinates of T1 were moved, in metres.</summary>
+    [JsonPropertyName("alignment_correction_m")]
+    public double AlignmentCorrectionM { get; set; }
+
+    /// <summary>Matching points that agree on how T1 lies over T0; more means a safer alignment.
+    /// Only for the "features" method.</summary>
     [JsonPropertyName("alignment_points")]
     public int AlignmentPoints { get; set; }
 
@@ -53,6 +94,10 @@ public sealed class TacticalMapResult
 
     [JsonPropertyName("grid_size_m")]
     public double GridSizeM { get; set; }
+
+    /// <summary>Of T0; null if its file has no coordinates.</summary>
+    [JsonPropertyName("location")]
+    public GeoLocation? Location { get; set; }
 
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }

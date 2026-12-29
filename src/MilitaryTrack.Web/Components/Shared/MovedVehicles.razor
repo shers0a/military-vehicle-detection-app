@@ -1,0 +1,39 @@
+@* The vehicles behind the numbers on the movement grid. *@
+
+@if (Vehicles.Count > 0)
+{
+    <details>
+        <summary>@Title: @Vehicles.Count</summary>
+        <div class="moved-list">
+            <table class="moved-table">
+                <thead><tr><th>Class</th><th>Confidence</th><th>@(HasPositions ? "Position" : "T0 pixel (x, y)")</th></tr></thead>
+                <tbody>
+                    @foreach (var v in Vehicles)
+                    {
+                        <tr>
+                            <td>@v.ClassName</td>
+                            <td>@v.Confidence.ToString("P0")</td>
+                            <td>@(v is { Latitude: { } latitude, Longitude: { } longitude } ? Coordinates.Format(latitude, longitude) : $"{v.X:F0}, {v.Y:F0}")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+}
+
+<style>
+    .moved-list { max-height: 320px; overflow-y: auto; margin: 0.5rem 0; }
+    .moved-table { border-collapse: collapse; font-size: 0.9rem; }
+    .moved-table th, .moved-table td { border: 1px solid #d7dbe2; padding: 0.3rem 0.7rem; text-align: left; }
+</style>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public List<MovedVehicle> Vehicles { get; set; } = [];
+
+    private bool HasPositions => Vehicles[0].Latitude is not null;
+}

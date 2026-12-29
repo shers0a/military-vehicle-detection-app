@@ -24,7 +24,14 @@
     </label>
     <label title="Ground size of one T0 pixel. The resolution of T1 is measured automatically.">
         T0 resolution (m/px)
-        <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
+        @if (_imageT0?.GsdMPerPx is { } fileGsd)
+        {
+            <input type="text" value="@fileGsd.ToString("0.###")" disabled title="Taken from the file" />
+        }
+        else
+        {
+            <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
+        }
     </label>
     <label title="Side of one map sector on the ground">
         Sector size (m)
@@ -51,14 +58,26 @@
     <h3>Density Report (Moment T1)</h3>
     <div class="metrics">
         <div class="metric"><div class="metric-value">@_result.PointsT1Count</div><div class="metric-label">Vehicles Detected</div></div>
+        <div class="metric"><div class="metric-value">+@_result.Arrived.Count</div><div class="metric-label">Arrived</div></div>
+        <div class="metric"><div class="metric-value">−@_result.Left.Count</div><div class="metric-label">Left</div></div>
         <div class="metric"><div class="metric-value">@($"{_result.TotalAreaHa:F2} ha")</div><div class="metric-label">Compared Area</div></div>
         <div class="metric"><div class="metric-value">@($"{_result.DensityT1VehPerHa:F2}")</div><div class="metric-label">Avg Density (veh/ha)</div></div>
         <div class="metric"><div class="metric-value">@($"{_result.T0CoverageRatio:P0}")</div><div class="metric-label">of T0 Covered by T1</div></div>
     </div>
 
-    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
-    <DivergingHeatmap Matrix="_result.DiffMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
-    <p class="hint">Movement Heatmap — Red = Arrival, Blue = Departure</p>
+    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx.ToString("0.###")) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
+    <p class="hint">
+        @(_result.AlignmentMethod switch
+        {
+            "coordinates_corrected" => $"T1 was placed by the coordinates in the files, then moved {_result.AlignmentCorrectionM:0.#} m to match the ground.",
+            "coordinates" => "T1 was placed by the coordinates in the files.",
+            _ => $"T1 was placed by matching {_result.AlignmentPoints} points in the two images.",
+        })
+    </p>
+    <MovementHeatmap Arrived="_result.ArrivedMatrix" Left="_result.LeftMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
+    <p class="hint">A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
+    <MovedVehicles Title="Arrived" Vehicles="_result.Arrived" />
+    <MovedVehicles Title="Left" Vehicles="_result.Left" />
 }
 
 <style>
@@ -87,7 +106,7 @@
     // Filled with the service's defaults once /config answers. Nullable, so that an emptied field
     // means "use the default" and not 0; the result shows which values were used.
     private double? _confidenceThreshold = 0.35;
-    private double? _gsdMPerPx = 0.3;
+    private double? _gsdMPerPx = 0.15;
     private double? _gridSizeM = 50;
 
     private bool CanGenerate => _imageT0 is not null && _imageT1 is not null;
@@ -132,7 +151,7 @@
             _result = await InferenceClient.GetTacticalMapAsync(streamT0, _imageT0.FileName, streamT1, _imageT1.FileName, new TacticalMapOptions
             {
                 ConfidenceThreshold = _confidenceThreshold,
-                GsdMPerPx = _gsdMPerPx,
+                GsdMPerPx = _imageT0.GsdMPerPx is null ? _gsdMPerPx : null, // the service reads it from the file
                 GridSizeM = _gridSizeM,
             });
         }

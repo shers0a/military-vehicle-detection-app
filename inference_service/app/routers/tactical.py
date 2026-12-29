@@ -2,14 +2,12 @@ import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from .. import alignment, detection, tactical
-from ..config import get_settings
-from ..schemas import TacticalMapResponse
-from .uploads import read_rgb_image
+from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
+from ..schemas import MovedVehicle, TacticalMapResponse
+from .uploads import UploadedImage, read_image
 
 router = APIRouter(tags=["tactical"])
 
-# Generous for any satellite or aerial image. Without limits, extreme values overflow the grid math.
-MIN_GSD_M_PER_PX, MAX_GSD_M_PER_PX = 0.01, 100
 MAX_GRID_SIZE_M = 100_000
 
 
@@ -25,22 +23,22 @@ def tactical_map(
 ):
     settings = get_settings()
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
-    gsd_m_per_px = gsd_m_per_px if gsd_m_per_px is not None else settings.default_gsd_m_per_px
     grid_size_m = grid_size_m if grid_size_m is not None else settings.default_grid_size_m
-
-    # A sector smaller than one pixel would explode the number of grid cells.
-    if grid_size_m < gsd_m_per_px:
-        raise HTTPException(
-            status_code=422,
-            detail=f"grid_size_m ({grid_size_m}) must be at least one pixel wide (gsd_m_per_px = {gsd_m_per_px}).",
-        )
 
     model = request.app.state.model
     if model is None:
         raise HTTPException(status_code=503, detail=request.app.state.model_error)
 
-    image_t0 = np.array(read_rgb_image(file_t0))
-    image_t1 = np.array(read_rgb_image(file_t1))
+    upload_t0, upload_t1 = read_image(file_t0), read_image(file_t1)
+    image_t0, image_t1 = upload_t0.pixels, upload_t1.pixels
+    gsd_m_per_px, resolution_notes = upload_t0.choose_resolution(gsd_m_per_px, settings.default_gsd_m_per_px)
+
+    # A sector smaller than one pixel would explode the number of grid cells.
+    if grid_size_m < gsd_m_per_px:
+        raise HTTPException(
+            status_code=422,
+            detail=f"grid_size_m ({grid_size_m:g}) must be at least one pixel wide (gsd_m_per_px = {gsd_m_per_px:.3g}).",
+        )
 
     img_h, img_w = image_t0.shape[:2]
     bins_x, bins_y = tactical.calculate_grid_dimensions(img_w, img_h, gsd_m_per_px, grid_size_m)
@@ -51,55 +49,114 @@ def tactical_map(
             f"(at most {tactical.MAX_SECTORS} in total). Use larger sectors.",
         )
 
-    # Before detection: refusing unrelated images takes a fraction of a second, inference does not.
+    def check_size(image, gsd):
+        try:
+            detection.check_size(image, gsd, settings)
+        except detection.AreaTooLargeError as e:
+            raise HTTPException(status_code=413, detail=str(e))
+
+    # Everything that can refuse the pair comes before detection, the cheapest first.
+    check_size(image_t0, gsd_m_per_px)
+    if upload_t1.geo:
+        check_size(image_t1, upload_t1.geo.gsd_m_per_px)
     try:
-        aligned = alignment.align(image_t0, image_t1)
+        if upload_t0.geo and upload_t1.geo:
+            aligned = alignment.align_by_coordinates(
+                image_t0, upload_t0.geo, image_t1, upload_t1.geo, upload_t0.valid, upload_t1.valid
+            )
+        else:
+            aligned = alignment.align(image_t0, image_t1)
+        aligned = aligned.without_missing_data(image_t0, upload_t0.valid, image_t1, upload_t1.valid)
     except alignment.AlignmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
-    def find_vehicles(image):
-        result = detection.run_sliced_detection(
-            image, model, settings.default_slice_size, settings.default_overlap_ratio
+    gsd_t1 = gsd_m_per_px * aligned.scale
+    check_size(image_t1, gsd_t1)
+
+    def find_objects(image, gsd):
+        return detection.find_objects(
+            image, gsd, model, settings.default_slice_size, settings.default_overlap_ratio, settings
         )
-        return detection.extract_vehicle_points(detection.filter_by_confidence(result, confidence_threshold))
 
     # Detection runs on the original images; only the vehicle positions are moved onto T0.
-    all_t0 = find_vehicles(image_t0)
-    all_t1 = aligned.to_t0(find_vehicles(image_t1))
-    points_t0 = aligned.inside_overlap(all_t0)
-    points_t1 = aligned.inside_overlap(all_t1)
+    vehicles_t0 = tactical.place_on_t0(find_objects(image_t0, gsd_m_per_px))
+    vehicles_t1 = tactical.place_on_t0(find_objects(image_t1, gsd_t1), aligned)
 
-    warnings = []
-    ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
+    # Matched before leaving out what only one image can see: at the border of the shared area, the
+    # same vehicle can be just inside on one date and just outside on the other.
+    left, arrived = tactical.match_vehicles(vehicles_t0, vehicles_t1, confidence_threshold)
+    left = [v for v in left if aligned.in_overlap(v.x, v.y)]
+    arrived = [v for v in arrived if aligned.in_overlap(v.x, v.y)]
+
+    def count_military(vehicles):
+        military = [v for v in vehicles if v.is_military and v.confidence >= confidence_threshold]
+        shared = sum(aligned.in_overlap(v.x, v.y) for v in military)
+        return shared, len(military) - shared
+
+    count_t0, ignored_t0 = count_military(vehicles_t0)
+    count_t1, ignored_t1 = count_military(vehicles_t1)
+
+    coarse = [
+        detection.coarse_image_warning(gsd_m_per_px, settings, "T0"),
+        detection.coarse_image_warning(gsd_t1, settings, "T1"),
+    ]
+    warnings = [f"T0: {note}" for note in upload_t0.warnings] + [f"T1: {note}" for note in upload_t1.warnings]
+    warnings += resolution_notes + [warning for warning in coarse if warning]
+    if upload_t0.geo is None and upload_t1.geo and abs(gsd_t1 / upload_t1.geo.gsd_m_per_px - 1) > 0.05:
+        warnings.append(
+            f"The T1 file says {upload_t1.geo.gsd_m_per_px:.3g} m/px, which would make T0 "
+            f"{upload_t1.geo.gsd_m_per_px / aligned.scale:.3g} m/px instead of {gsd_m_per_px:g}. Check the resolution."
+        )
+    if aligned.method == "coordinates":
+        warnings.append(
+            "T1 was placed by the coordinates in the files alone, which can be a few metres off: the ground "
+            "in the two images could not be matched more precisely. Parked vehicles may be reported as moved."
+        )
     if ignored_t0 or ignored_t1:
         warnings.append(
             f"Vehicles outside the area visible in both images were not counted: {ignored_t0} in T0, {ignored_t1} in T1."
         )
 
-    diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
-        points_t0, points_t1, img_w, img_h, gsd_m_per_px, grid_size_m
-    )
+    counts_arrived = tactical.count_per_sector(arrived, img_w, img_h, gsd_m_per_px, grid_size_m)
+    counts_left = tactical.count_per_sector(left, img_w, img_h, gsd_m_per_px, grid_size_m)
     covered = tactical.find_covered_sectors(
-        aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px
+        aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px, aligned.shared
     )
-    total_area_ha, density = tactical.calculate_density(len(points_t1), aligned.overlap_area_px, gsd_m_per_px)
+    # The change in a mostly unseen sector is unknown: null, not 0. A change that was actually
+    # observed is always kept.
+    known = covered | (counts_arrived > 0) | (counts_left > 0)
+    area_t0_px = img_w * img_h if upload_t0.valid is None else np.count_nonzero(upload_t0.valid)
+    total_area_ha, density = tactical.calculate_density(count_t1, aligned.overlap_area_px, gsd_m_per_px)
 
     return TacticalMapResponse(
         image_width=img_w,
         image_height=img_h,
         bins_x=bins_x,
         bins_y=bins_y,
-        # The change in a mostly unseen sector is unknown: null, not 0. A change that was
-        # actually observed is always kept.
-        diff_matrix=np.where(covered | (diff_matrix != 0), diff_matrix, None).tolist(),
-        t0_coverage_ratio=min(aligned.overlap_area_px / (img_w * img_h), 1.0),
+        arrived_matrix=np.where(known, counts_arrived, None).tolist(),
+        left_matrix=np.where(known, counts_left, None).tolist(),
+        arrived=_describe(arrived, upload_t0),
+        left=_describe(left, upload_t0),
+        t0_coverage_ratio=min(aligned.overlap_area_px / area_t0_px, 1.0),
+        alignment_method=aligned.method,
         alignment_points=aligned.agreeing_points,
-        points_t0_count=len(points_t0),
-        points_t1_count=len(points_t1),
+        alignment_correction_m=aligned.correction_m,
+        points_t0_count=count_t0,
+        points_t1_count=count_t1,
         total_area_ha=total_area_ha,
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
         grid_size_m=grid_size_m,
+        location=upload_t0.location,
         confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )
+
+
+def _describe(vehicles: list[tactical.Vehicle], upload_t0: UploadedImage) -> list[MovedVehicle]:
+    moved = [MovedVehicle(class_name=v.class_name, confidence=v.confidence, x=v.x, y=v.y) for v in vehicles]
+    if upload_t0.geo:
+        positions = upload_t0.geo.to_lon_lat(np.array([(v.x, v.y) for v in vehicles]))
+        for item, (longitude, latitude) in zip(moved, positions):
+            item.longitude, item.latitude = longitude, latitude
+    return moved

@@ -1,8 +1,9 @@
 @inject UploadOptions UploadOptions
+@inject InferenceClient InferenceClient
 
 <div class="upload-panel">
     <label class="upload-label">@Label</label>
-    <InputFile OnChange="HandleFileSelectedAsync" accept=".jpg,.jpeg,.png" disabled="@IsBusy" />
+    <InputFile OnChange="HandleFileSelectedAsync" accept=".jpg,.jpeg,.png,.tif,.tiff" disabled="@IsBusy" />
 
     @if (IsBusy)
     {
@@ -16,6 +17,21 @@
     {
         <img class="upload-preview" src="@Image.DataUrl" alt="@Image.FileName" />
         <p class="upload-filename">@Image.FileName</p>
+        @if (Image.Preview is { } preview)
+        {
+            <p class="upload-details">
+                @preview.ImageWidth × @preview.ImageHeight px@(preview.GsdMPerPx is { } gsd ? $" · {gsd:0.###} m/px" : "")
+                @if (preview.Location is { } location)
+                {
+                    <br />
+                    @Coordinates.Format(location.Latitude, location.Longitude)
+                }
+            </p>
+            @foreach (var warning in preview.Warnings)
+            {
+                <p class="upload-warning">@warning</p>
+            }
+        }
     }
 </div>
 
@@ -45,6 +61,17 @@
         font-size: 0.8rem;
         opacity: 0.7;
         word-break: break-all;
+    }
+
+    .upload-details {
+        font-size: 0.85rem;
+        margin: 0.25rem 0;
+    }
+
+    .upload-warning {
+        color: #8a6d00;
+        font-size: 0.85rem;
+        margin: 0.25rem 0;
     }
 
     .upload-error {
@@ -89,8 +116,24 @@
             using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer);
 
-            Image = new UploadedImage(file.Name, file.ContentType, buffer.ToArray());
+            var bytes = buffer.ToArray();
+            ImagePreview? preview = null;
+            if (UploadedImage.NeedsPreview(bytes))
+            {
+                buffer.Position = 0;
+                preview = await InferenceClient.GetPreviewAsync(buffer, file.Name);
+            }
+
+            Image = new UploadedImage(file.Name, file.ContentType, bytes, preview);
             await ImageChanged.InvokeAsync(Image);
+        }
+        catch (InferenceServiceException ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        catch (HttpRequestException ex)
+        {
+            ErrorMessage = $"TIFF files are read by the inference service, which could not be reached: {ex.Message}";
         }
         catch (Exception ex)
         {

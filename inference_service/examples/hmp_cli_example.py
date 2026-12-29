@@ -32,49 +32,52 @@ def main():
     except alignment.AlignmentError as e:
         sys.exit(str(e))
 
+    gsd = settings.default_gsd_m_per_px
     print("Analysing T0...")
-    result_t0 = detection.run_sliced_detection(
-        np.array(image_t0), model, settings.default_slice_size, settings.default_overlap_ratio
+    objects_t0 = detection.find_objects(
+        np.array(image_t0), gsd, model, settings.default_slice_size, settings.default_overlap_ratio, settings
     )
     print("Analysing T1...")
-    result_t1 = detection.run_sliced_detection(
-        np.array(image_t1), model, settings.default_slice_size, settings.default_overlap_ratio
+    objects_t1 = detection.find_objects(
+        np.array(image_t1), gsd * aligned.scale, model, settings.default_slice_size, settings.default_overlap_ratio, settings
     )
 
-    predictions_t0 = detection.filter_by_confidence(result_t0, settings.default_confidence_threshold)
-    predictions_t1 = detection.filter_by_confidence(result_t1, settings.default_confidence_threshold)
-
-    points_t0 = aligned.inside_overlap(detection.extract_vehicle_points(predictions_t0))
-    points_t1 = aligned.inside_overlap(aligned.to_t0(detection.extract_vehicle_points(predictions_t1)))
+    vehicles_t0 = tactical.place_on_t0(objects_t0)
+    vehicles_t1 = tactical.place_on_t0(objects_t1, aligned)
+    threshold = settings.default_confidence_threshold
+    left, arrived = tactical.match_vehicles(vehicles_t0, vehicles_t1, threshold)
+    left, arrived, seen_t1 = (
+        [v for v in vehicles if aligned.in_overlap(v.x, v.y)]
+        for vehicles in (left, arrived, [v for v in vehicles_t1 if v.is_military and v.confidence >= threshold])
+    )
 
     img_w, img_h = image_t0.size
-    diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
-        points_t0, points_t1, img_w, img_h, settings.default_gsd_m_per_px, settings.default_grid_size_m
-    )
-    sector_px = settings.default_grid_size_m / settings.default_gsd_m_per_px
+    grid = (img_w, img_h, gsd, settings.default_grid_size_m)
+    counts = {"Arrived": tactical.count_per_sector(arrived, *grid), "Left": tactical.count_per_sector(left, *grid)}
+    bins_x, bins_y = counts["Arrived"].shape
+    sector_px = settings.default_grid_size_m / gsd
     covered = tactical.find_covered_sectors(aligned.overlap, img_w, img_h, bins_x, bins_y, sector_px)
     # NaN (left blank in the plot) where T1 mostly does not see the sector: unknown, not "no change".
-    diff_matrix = np.where(covered | (diff_matrix != 0), diff_matrix, np.nan)
-    total_area_ha, density = tactical.calculate_density(
-        len(points_t1), aligned.overlap_area_px, settings.default_gsd_m_per_px
-    )
+    known = covered | (counts["Arrived"] > 0) | (counts["Left"] > 0)
+    counts = {name: np.where(known, matrix, np.nan) for name, matrix in counts.items()}
+    total_area_ha, density = tactical.calculate_density(len(seen_t1), aligned.overlap_area_px, gsd)
 
     print(f"Tactical Grid: {bins_x}x{bins_y} sectors.")
-    print(f"Vehicles T1: {len(points_t1)}, Area: {total_area_ha:.2f} ha, Density: {density:.2f} veh/ha")
+    print(f"Arrived: {len(arrived)}, left: {len(left)}")
+    print(f"Vehicles T1: {len(seen_t1)}, Area: {total_area_ha:.2f} ha, Density: {density:.2f} veh/ha")
 
     try:
         import matplotlib.pyplot as plt
         import seaborn as sns
     except ImportError:
         print("matplotlib/seaborn not installed (see requirements-dev.txt); skipping plot.")
-        print(diff_matrix)
+        print(counts)
         return
 
-    plt.figure(figsize=(12, 10))
-    sns.heatmap(diff_matrix.T, cmap="vlag", center=0, annot=True, fmt=".0f")
-    plt.title("Tactical Map: Vehicle Movement (Delta T1 - T0)")
-    plt.xlabel("X COORDINATE (Sectors)")
-    plt.ylabel("Y COORDINATE (Sectors)")
+    _, axes = plt.subplots(1, 2, figsize=(18, 8))
+    for ax, (name, matrix), colors in zip(axes, counts.items(), ("Reds", "Blues")):
+        sns.heatmap(matrix.T, cmap=colors, vmin=0, annot=True, fmt=".0f", ax=ax)
+        ax.set(title=f"{name}, vehicles per sector", xlabel="X COORDINATE (Sectors)", ylabel="Y COORDINATE (Sectors)")
     plt.show()
 
 

@@ -18,57 +18,8 @@ from app import detection
 from app.config import get_settings
 from app.main import create_app
 
+from conftest import fake_prediction, make_client, png_bytes, to_png
 from scenes import make_scene, relight
-
-
-def fake_prediction(class_name, score, bbox):
-    return SimpleNamespace(
-        category=SimpleNamespace(name=class_name),
-        score=SimpleNamespace(value=score),
-        bbox=SimpleNamespace(to_xyxy=lambda: bbox),
-    )
-
-
-def png_bytes(width=200, height=100):
-    buffer = io.BytesIO()
-    Image.new("RGB", (width, height)).save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def to_png(pixels):
-    buffer = io.BytesIO()
-    Image.fromarray(pixels).save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def make_client(model):
-    # Not used as a context manager, so the lifespan (which loads real weights) never runs.
-    app = create_app()
-    app.state.settings = get_settings()
-    app.state.model = model
-    app.state.model_error = None if model else "No model weights found (test)"
-    return TestClient(app)
-
-
-@pytest.fixture
-def client_without_model():
-    return make_client(model=None)
-
-
-@pytest.fixture
-def client_with_fake_model(monkeypatch):
-    predictions = [
-        fake_prediction("Armored_Fighting_Vehicle", 0.90, [10, 10, 30, 30]),
-        fake_prediction("Armored_Fighting_Vehicle", 0.80, [50, 10, 70, 30]),
-        fake_prediction("Civilian_Vehicle", 0.60, [100, 50, 120, 70]),
-        fake_prediction("Small_Military_Vehicle", 0.10, [150, 50, 160, 60]),  # below default threshold
-    ]
-    monkeypatch.setattr(
-        detection,
-        "run_sliced_detection",
-        lambda *args, **kwargs: SimpleNamespace(object_prediction_list=predictions),
-    )
-    return make_client(model=object())
 
 
 def test_health_reports_degraded_without_model(client_without_model):
@@ -148,14 +99,25 @@ def test_detect_rejects_damaged_image(client_with_fake_model, data):
     assert "damaged" in response.json()["detail"]
 
 
-def test_detect_rejects_damaged_image_whatever_the_decoder_raises(client_with_fake_model):
-    # Some of Pillow's decoders fail with unexpected types; a truncated QOI raises IndexError.
-    data = noise_image_bytes("QOI")
+def test_decoder_errors_of_any_type_mean_a_damaged_file(client_with_fake_model, monkeypatch):
+    # Decoders fail with many types: OSError, SyntaxError, IndexError, ...
+    monkeypatch.setattr(Image.Image, "convert", lambda *args: [][0])
 
-    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.qoi", data[: len(data) * 8 // 10])})
+    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.png", png_bytes())})
 
     assert response.status_code == 400
     assert "damaged" in response.json()["detail"]
+
+
+def test_formats_that_run_code_or_are_rarely_tested_are_not_opened(client_with_fake_model):
+    # Pillow would hand an EPS file, which is a program, to Ghostscript.
+    for image_format in ("EPS", "QOI"):
+        response = client_with_fake_model.post(
+            "/api/v1/detect", files={"file": ("image.png", noise_image_bytes(image_format))}
+        )
+
+        assert response.status_code == 400
+        assert "not a supported image" in response.json()["detail"]
 
 
 def test_oversized_image_is_rejected_even_after_sahi_disables_pillows_limit(client_with_fake_model, monkeypatch):
@@ -190,8 +152,33 @@ def test_detect_filters_by_confidence_and_counts_classes(client_with_fake_model)
     assert body["detections"][0]["bbox"] == [10, 10, 30, 30]
 
 
-def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_without_model):
-    response = client_without_model.post(
+def test_detect_uses_the_given_resolution_and_warns_when_it_is_coarse(client_with_fake_model):
+    # At 0.6 m/px the image is enlarged 4x for the model, so its boxes are 4x smaller here.
+    response = client_with_fake_model.post(
+        "/api/v1/detect", files={"file": ("a.png", png_bytes(200, 100))}, data={"gsd_m_per_px": "0.6"}
+    )
+
+    body = response.json()
+    assert body["detections"][0]["bbox"] == [2.5, 2.5, 7.5, 7.5]
+    assert body["gsd_m_per_px"] == 0.6
+    assert "too coarse" in body["warnings"][0]
+
+
+def test_too_large_an_area_is_refused(client_with_fake_model):
+    scene = to_png(make_scene())
+    settings = {"gsd_m_per_px": "10", "grid_size_m": "500"}  # 600 px -> 6 km
+
+    detect = client_with_fake_model.post("/api/v1/detect", files={"file": ("a.png", scene)}, data={"gsd_m_per_px": "10"})
+    tactical_map = client_with_fake_model.post(
+        "/api/v1/tactical-map", files={"file_t0": ("a.png", scene), "file_t1": ("b.png", scene)}, data=settings
+    )
+
+    assert (detect.status_code, tactical_map.status_code) == (413, 413)
+    assert "6000 x 6000 m" in detect.json()["detail"]
+
+
+def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_with_fake_model):
+    response = client_with_fake_model.post(
         "/api/v1/tactical-map",
         files={"file_t0": ("t0.png", png_bytes()), "file_t1": ("t1.png", png_bytes())},
         data={"gsd_m_per_px": "0.5", "grid_size_m": "0.1"},
@@ -245,7 +232,8 @@ def test_tactical_map_excludes_civilian_vehicles(client_with_fake_model):
     assert response.status_code == 200
     body = response.json()
     assert body["points_t0_count"] == body["points_t1_count"] == 2
-    assert not any(any(row) for row in body["diff_matrix"])
+    assert body["arrived"] == body["left"] == []
+    assert not any(any(row) for row in body["arrived_matrix"] + body["left_matrix"])
     assert body["warnings"] == []
 
 
@@ -263,31 +251,37 @@ def test_tactical_map_refuses_images_of_different_areas(client_with_fake_model):
 
 
 def test_tactical_map_compares_only_the_shared_area(monkeypatch):
-    # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 100), i.e.
-    # T1 (250, 100). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
+    # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 130), i.e.
+    # T1 (250, 130). In one sector, one arrives at T0 (350, 350) and another leaves (380, 310).
+    # One at T0 (50, 50) is out of T1's view.
     vehicle = lambda x, y: fake_prediction("Armored_Fighting_Vehicle", 0.9, [x - 5, y - 5, x + 5, y + 5])
-    by_width = {600: [vehicle(450, 100), vehicle(50, 50)], 400: [vehicle(250, 100), vehicle(150, 350)]}
+    found = iter([
+        [vehicle(450, 130), vehicle(50, 50), vehicle(380, 310)],
+        [vehicle(250, 130), vehicle(150, 350)],
+    ])  # T0, then T1
     monkeypatch.setattr(
         detection,
         "run_sliced_detection",
-        lambda image, *args: SimpleNamespace(object_prediction_list=by_width[image.shape[1]]),
+        lambda image, *args: SimpleNamespace(object_prediction_list=next(found)),
     )
     scene = make_scene()
 
     response = make_client(model=object()).post(
         "/api/v1/tactical-map",
         files={"file_t0": ("t0.png", to_png(scene)), "file_t1": ("t1.png", to_png(relight(scene[:, 200:])))},
-        data={"gsd_m_per_px": "0.5", "grid_size_m": "50"},  # 100 px sectors -> 6x6 grid
+        data={"gsd_m_per_px": "0.15", "grid_size_m": "15"},  # 100 px sectors -> 6x6 grid
     )
 
     assert response.status_code == 200
     body = response.json()
-    assert (body["points_t0_count"], body["points_t1_count"]) == (1, 2)
+    assert (body["points_t0_count"], body["points_t1_count"]) == (2, 2)
     expected = [[None] * 6] * 2 + [[0] * 6 for _ in range(4)]
     expected[3][3] = 1
-    assert body["diff_matrix"] == expected
+    assert body["arrived_matrix"] == body["left_matrix"] == expected
+    assert [(v["x"], v["y"]) for v in body["arrived"]] == [pytest.approx((350, 350), abs=1)]
+    assert [(v["x"], v["y"], v["latitude"]) for v in body["left"]] == [(380, 310, None)]
     assert body["t0_coverage_ratio"] == pytest.approx(4 / 6, abs=0.01)
-    assert body["total_area_ha"] == pytest.approx(200 * 300 / 10000, rel=0.02)
+    assert body["total_area_ha"] == pytest.approx(60 * 90 / 10000, rel=0.02)
     assert "1 in T0, 0 in T1" in body["warnings"][0]
 
 
