@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MilitaryTrack.Core\MilitaryTrack.Core.csproj" />
+    <ProjectReference Include="..\MilitaryTrack.Data\MilitaryTrack.Data.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

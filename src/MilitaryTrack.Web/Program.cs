@@ -1,4 +1,5 @@
 using MilitaryTrack.Core;
+using MilitaryTrack.Data;
 using MilitaryTrack.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -19,8 +20,10 @@ builder.Services.Configure<Microsoft.AspNetCore.SignalR.HubOptions>(options =>
 });
 
 builder.Services.AddMilitaryTrackInferenceClient(builder.Configuration);
+builder.Services.AddMilitaryTrackDatabase(builder.Configuration, builder.Environment.ContentRootPath);
 
 var app = builder.Build();
+app.Services.PrepareMilitaryTrackDatabase();
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())

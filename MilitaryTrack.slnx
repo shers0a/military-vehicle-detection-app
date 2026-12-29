@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/MilitaryTrack.Core/MilitaryTrack.Core.csproj" />
+    <Project Path="src/MilitaryTrack.Data/MilitaryTrack.Data.csproj" />
     <Project Path="src/MilitaryTrack.Web/MilitaryTrack.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MilitaryTrack.Core.Tests/MilitaryTrack.Core.Tests.csproj" />
+    <Project Path="tests/MilitaryTrack.Data.Tests/MilitaryTrack.Data.Tests.csproj" />
   </Folder>
 </Solution>

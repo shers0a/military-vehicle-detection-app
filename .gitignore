@@ -15,6 +15,11 @@ venv/
 runs/
 dataset/
 
+# Saved analyses (SQLite)
+*.db
+*.db-shm
+*.db-wal
+
 # Local env / secrets
 .env
 inference_service/.env

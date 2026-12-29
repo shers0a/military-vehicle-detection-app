@@ -32,7 +32,12 @@ services:
     environment:
       # Containers on the same compose network reach each other by service name.
       InferenceService__BaseUrl: http://inference:8000
+    volumes:
+      - saved-analyses:/data
     ports:
       - "5095:8080"
     depends_on:
       - inference
+
+volumes:
+  saved-analyses:
