@@ -190,6 +190,31 @@ def test_detect_filters_by_confidence_and_counts_classes(client_with_fake_model)
     assert body["detections"][0]["bbox"] == [10, 10, 30, 30]
 
 
+def test_detect_uses_the_given_resolution_and_warns_when_it_is_coarse(client_with_fake_model):
+    # At 0.6 m/px the image is enlarged 4x for the model, so its boxes are 4x smaller here.
+    response = client_with_fake_model.post(
+        "/api/v1/detect", files={"file": ("a.png", png_bytes(200, 100))}, data={"gsd_m_per_px": "0.6"}
+    )
+
+    body = response.json()
+    assert body["detections"][0]["bbox"] == [2.5, 2.5, 7.5, 7.5]
+    assert body["gsd_m_per_px"] == 0.6
+    assert "too coarse" in body["warnings"][0]
+
+
+def test_too_large_an_area_is_refused(client_with_fake_model):
+    scene = to_png(make_scene())
+    settings = {"gsd_m_per_px": "10", "grid_size_m": "500"}  # 600 px -> 6 km
+
+    detect = client_with_fake_model.post("/api/v1/detect", files={"file": ("a.png", scene)}, data={"gsd_m_per_px": "10"})
+    tactical_map = client_with_fake_model.post(
+        "/api/v1/tactical-map", files={"file_t0": ("a.png", scene), "file_t1": ("b.png", scene)}, data=settings
+    )
+
+    assert (detect.status_code, tactical_map.status_code) == (413, 413)
+    assert "6000 x 6000 m" in detect.json()["detail"]
+
+
 def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_without_model):
     response = client_without_model.post(
         "/api/v1/tactical-map",
@@ -266,18 +291,18 @@ def test_tactical_map_compares_only_the_shared_area(monkeypatch):
     # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 100), i.e.
     # T1 (250, 100). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
     vehicle = lambda x, y: fake_prediction("Armored_Fighting_Vehicle", 0.9, [x - 5, y - 5, x + 5, y + 5])
-    by_width = {600: [vehicle(450, 100), vehicle(50, 50)], 400: [vehicle(250, 100), vehicle(150, 350)]}
+    found = iter([[vehicle(450, 100), vehicle(50, 50)], [vehicle(250, 100), vehicle(150, 350)]])  # T0, then T1
     monkeypatch.setattr(
         detection,
         "run_sliced_detection",
-        lambda image, *args: SimpleNamespace(object_prediction_list=by_width[image.shape[1]]),
+        lambda image, *args: SimpleNamespace(object_prediction_list=next(found)),
     )
     scene = make_scene()
 
     response = make_client(model=object()).post(
         "/api/v1/tactical-map",
         files={"file_t0": ("t0.png", to_png(scene)), "file_t1": ("t1.png", to_png(relight(scene[:, 200:])))},
-        data={"gsd_m_per_px": "0.5", "grid_size_m": "50"},  # 100 px sectors -> 6x6 grid
+        data={"gsd_m_per_px": "0.15", "grid_size_m": "15"},  # 100 px sectors -> 6x6 grid
     )
 
     assert response.status_code == 200
@@ -287,7 +312,7 @@ def test_tactical_map_compares_only_the_shared_area(monkeypatch):
     expected[3][3] = 1
     assert body["diff_matrix"] == expected
     assert body["t0_coverage_ratio"] == pytest.approx(4 / 6, abs=0.01)
-    assert body["total_area_ha"] == pytest.approx(200 * 300 / 10000, rel=0.02)
+    assert body["total_area_ha"] == pytest.approx(60 * 90 / 10000, rel=0.02)
     assert "1 in T0, 0 in T1" in body["warnings"][0]
 
 

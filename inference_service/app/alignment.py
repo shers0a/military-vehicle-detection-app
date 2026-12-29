@@ -39,6 +39,11 @@ class Alignment:
     agreeing_points: int
 
     @property
+    def scale(self) -> float:
+        """How many T0 pixels one T1 pixel covers."""
+        return float(np.hypot(self.matrix[0, 0], self.matrix[1, 0]))
+
+    @property
     def overlap_area_px(self) -> float:
         return float(cv2.contourArea(self.overlap))
 

@@ -33,6 +33,7 @@ public sealed class InferenceClient(HttpClient httpClient)
         AddFormField(content, "confidence_threshold", options?.ConfidenceThreshold);
         AddFormField(content, "slice_size", options?.SliceSize);
         AddFormField(content, "overlap_ratio", options?.OverlapRatio);
+        AddFormField(content, "gsd_m_per_px", options?.GsdMPerPx);
 
         var response = await httpClient.PostAsync("api/v1/detect", content, ct);
         return await ReadOrThrowAsync<DetectionResult>(response, ct);

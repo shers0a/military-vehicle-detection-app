@@ -7,6 +7,7 @@ public sealed class DetectionOptions
     public double? ConfidenceThreshold { get; set; }
     public int? SliceSize { get; set; }
     public double? OverlapRatio { get; set; }
+    public double? GsdMPerPx { get; set; }
 }
 
 public sealed class Detection
@@ -44,4 +45,10 @@ public sealed class DetectionResult
 
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }
+
+    [JsonPropertyName("gsd_m_per_px")]
+    public double GsdMPerPx { get; set; }
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = [];
 }

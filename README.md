@@ -16,7 +16,7 @@ where vehicles **arrived or left** between two acquisitions of the same area.
 Started at the ROSPIN Satellite Data Processing Masterclass 2025 as a single Streamlit
 script, then rebuilt as a two-service application.
 
-![Object detection on a 0.3 m/px satellite tile](docs/images/detection.png)
+![Object detection on a high-resolution satellite tile](docs/images/detection.png)
 
 ## Features
 
@@ -42,7 +42,7 @@ shifted, rotated or has a different resolution (up to 2×). Only the ground visi
 images is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
 show the same area are refused.
 
-![Tactical map: departures (blue) and arrivals (red) per 50 m sector](docs/images/tactical-map.png)
+![Tactical map: departures (blue) and arrivals (red) per 25 m sector](docs/images/tactical-map.png)
 
 > **About this demo pair.** The dataset has no multi-temporal pairs, so **T1 above is a
 > synthetically edited copy of T0**: six construction vehicles were removed and a row of
@@ -78,7 +78,7 @@ armored 0.733 · construction 0.721.
 </p>
 
 **Dataset:** [MVRSD](https://github.com/baidongls/MVRSD) (Military Vehicle Remote Sensing
-Dataset). It contains 640 × 640 tiles at 0.3 m/px from Google Earth imagery, taken from more
+Dataset). It contains 640 × 640 tiles from Google Earth imagery, taken from more
 than 40 military scenes. This training run used 2,382 tiles for training and 18 for
 validation. The dataset and the trained weights are **not** included in this repository.
 
@@ -100,6 +100,11 @@ flowchart LR
   dependency, so a future CLI or worker can reuse the same typed client.
 - **Sliced inference.** Vehicles are a few dozen pixels wide. SAHI cuts the image into
   overlapping 640 px tiles, runs YOLO on each one and merges the boxes.
+- **Everything is scaled to 0.15 m/px.** The dataset is documented as 0.3 m/px, but cars in its
+  tiles are about 35 px across, which is only possible at 0.12–0.16 m/px. The model misses most
+  vehicles at any other scale, so each image is resized to that resolution before detection. On
+  a real 0.3 m/px aerial photo of a depot with roughly 60 armoured vehicles, this raised the
+  number found from 7 to 45.
 - **Load once, filter per request.** SAHI fixes the confidence threshold when the model is
   constructed. The model therefore loads once at startup with a low floor (0.05), and the
   user's threshold is applied after inference, so it can change per request without
@@ -160,7 +165,7 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 |---|---|---|
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
-| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9] |
+| `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9], `gsd_m_per_px` [0.01–100] |
 | `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0) [0.01–100], `grid_size_m` (up to 100,000 m, at most 10,000 sectors) |
 
 ## Tests & CI
@@ -194,6 +199,8 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 ## Limitations & roadmap
 
 - **Small validation split.** See the caveat above.
+- **The resolution must be right and at least 0.35 m/px.** Coarser images get a warning, because
+  most vehicles are missed. One request covers at most about 1.4 km².
 - **Alignment is tested on simulated date changes only** (light, noise, resolution, replaced
   content), because the dataset has no real before/after pairs. Snow, another season or a very
   different camera angle may cause a valid pair to be refused.

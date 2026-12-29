@@ -37,7 +37,8 @@ public class InferenceClientTests
               "image_width": 200, "image_height": 100, "total_objects": 1,
               "counts": { "Armored_Fighting_Vehicle": 1 },
               "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30] } ],
-              "model_device": "cpu", "confidence_threshold_applied": 0.35
+              "model_device": "cpu", "confidence_threshold_applied": 0.35,
+              "gsd_m_per_px": 0.6, "warnings": ["too coarse"]
             }
             """);
 
@@ -47,6 +48,8 @@ public class InferenceClientTests
         Assert.Equal(1, result.Counts["Armored_Fighting_Vehicle"]);
         Assert.Equal([10.0, 10, 30, 30], result.Detections.Single().Bbox);
         Assert.Equal("cpu", result.ModelDevice);
+        Assert.Equal(0.6, result.GsdMPerPx);
+        Assert.Equal(["too coarse"], result.Warnings);
     }
 
     [Fact]
@@ -54,12 +57,13 @@ public class InferenceClientTests
     {
         var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "counts": {}, "detections": [] }""");
 
-        await client.DetectAsync(FakeImage(), "a.png", new() { ConfidenceThreshold = 0.5, SliceSize = 512 });
+        await client.DetectAsync(FakeImage(), "a.png", new() { ConfidenceThreshold = 0.5, SliceSize = 512, GsdMPerPx = 0.3 });
 
         var body = handler.LastRequestBody!;
         Assert.Contains("name=confidence_threshold", body);
         Assert.Contains("0.5", body); // never "0,5", whatever the server's locale is
         Assert.Contains("name=slice_size", body);
+        Assert.Matches(@"name=gsd_m_per_px\s+0\.3\s", body);
         Assert.DoesNotContain("name=overlap_ratio", body); // unset options are not sent
     }
 

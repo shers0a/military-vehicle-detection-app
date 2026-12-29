@@ -2,14 +2,12 @@ import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from .. import alignment, detection, tactical
-from ..config import get_settings
+from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
 from ..schemas import TacticalMapResponse
 from .uploads import read_rgb_image
 
 router = APIRouter(tags=["tactical"])
 
-# Generous for any satellite or aerial image. Without limits, extreme values overflow the grid math.
-MIN_GSD_M_PER_PX, MAX_GSD_M_PER_PX = 0.01, 100
 MAX_GRID_SIZE_M = 100_000
 
 
@@ -57,19 +55,30 @@ def tactical_map(
     except alignment.AlignmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
-    def find_vehicles(image):
-        result = detection.run_sliced_detection(
-            image, model, settings.default_slice_size, settings.default_overlap_ratio
+    gsd_t1 = gsd_m_per_px * aligned.scale
+    try:  # both sizes first, so that no time is spent on T0 if T1 is too large
+        detection.check_size(image_t0, gsd_m_per_px, settings)
+        detection.check_size(image_t1, gsd_t1, settings)
+    except detection.AreaTooLargeError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+
+    def find_vehicles(image, gsd):
+        objects = detection.find_objects(
+            image, gsd, model, settings.default_slice_size, settings.default_overlap_ratio, settings
         )
-        return detection.extract_vehicle_points(detection.filter_by_confidence(result, confidence_threshold))
+        return detection.extract_vehicle_points(detection.filter_by_confidence(objects, confidence_threshold))
 
     # Detection runs on the original images; only the vehicle positions are moved onto T0.
-    all_t0 = find_vehicles(image_t0)
-    all_t1 = aligned.to_t0(find_vehicles(image_t1))
+    all_t0 = find_vehicles(image_t0, gsd_m_per_px)
+    all_t1 = aligned.to_t0(find_vehicles(image_t1, gsd_t1))
     points_t0 = aligned.inside_overlap(all_t0)
     points_t1 = aligned.inside_overlap(all_t1)
 
-    warnings = []
+    coarse = [
+        detection.coarse_image_warning(gsd_m_per_px, settings, "T0"),
+        detection.coarse_image_warning(gsd_t1, settings, "T1"),
+    ]
+    warnings = [warning for warning in coarse if warning]
     ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
     if ignored_t0 or ignored_t1:
         warnings.append(

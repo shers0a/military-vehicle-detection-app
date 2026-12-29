@@ -32,17 +32,18 @@ def main():
     except alignment.AlignmentError as e:
         sys.exit(str(e))
 
+    gsd = settings.default_gsd_m_per_px
     print("Analysing T0...")
-    result_t0 = detection.run_sliced_detection(
-        np.array(image_t0), model, settings.default_slice_size, settings.default_overlap_ratio
+    objects_t0 = detection.find_objects(
+        np.array(image_t0), gsd, model, settings.default_slice_size, settings.default_overlap_ratio, settings
     )
     print("Analysing T1...")
-    result_t1 = detection.run_sliced_detection(
-        np.array(image_t1), model, settings.default_slice_size, settings.default_overlap_ratio
+    objects_t1 = detection.find_objects(
+        np.array(image_t1), gsd * aligned.scale, model, settings.default_slice_size, settings.default_overlap_ratio, settings
     )
 
-    predictions_t0 = detection.filter_by_confidence(result_t0, settings.default_confidence_threshold)
-    predictions_t1 = detection.filter_by_confidence(result_t1, settings.default_confidence_threshold)
+    predictions_t0 = detection.filter_by_confidence(objects_t0, settings.default_confidence_threshold)
+    predictions_t1 = detection.filter_by_confidence(objects_t1, settings.default_confidence_threshold)
 
     points_t0 = aligned.inside_overlap(detection.extract_vehicle_points(predictions_t0))
     points_t1 = aligned.inside_overlap(aligned.to_t0(detection.extract_vehicle_points(predictions_t1)))

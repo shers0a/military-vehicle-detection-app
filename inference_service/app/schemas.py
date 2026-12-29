@@ -32,6 +32,8 @@ class DetectResponse(BaseModel):
     detections: list[Detection]
     model_device: str
     confidence_threshold_applied: float
+    gsd_m_per_px: float
+    warnings: list[str] = []
 
 
 class TacticalMapResponse(BaseModel):

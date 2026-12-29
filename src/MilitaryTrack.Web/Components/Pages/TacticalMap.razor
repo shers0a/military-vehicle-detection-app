@@ -87,7 +87,7 @@
     // Filled with the service's defaults once /config answers. Nullable, so that an emptied field
     // means "use the default" and not 0; the result shows which values were used.
     private double? _confidenceThreshold = 0.35;
-    private double? _gsdMPerPx = 0.3;
+    private double? _gsdMPerPx = 0.15;
     private double? _gridSizeM = 50;
 
     private bool CanGenerate => _imageT0 is not null && _imageT1 is not null;
