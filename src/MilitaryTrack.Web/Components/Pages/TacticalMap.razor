@@ -74,8 +74,8 @@
             _ => $"T1 was placed by matching {_result.AlignmentPoints} points in the two images.",
         })
     </p>
-    <MovementHeatmap Arrived="_result.ArrivedMatrix" Left="_result.LeftMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
-    <p class="hint">A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
+    <MovementHeatmap Result="_result" ImageUrl="@_imageT0!.DataUrl" />
+    <p class="hint">Drawn on the T0 photo, so vehicles that arrived stand on ground that was still empty. A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
     <MovedVehicles Title="Arrived" Vehicles="_result.Arrived" />
     <MovedVehicles Title="Left" Vehicles="_result.Left" />
     <SavePanel @key="_result" PhotoNames="[_imageT0!.FileName, _imageT1!.FileName]" WhyNot="@NewAnalysis.WhyNot(_result)"

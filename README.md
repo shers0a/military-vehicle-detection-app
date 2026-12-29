@@ -36,7 +36,8 @@ GeoTIFF, the page also shows where it was taken and uses its resolution. The fiv
 **Tactical map (change detection).** Upload two images of the same area (T0 and T1). Every
 military vehicle at T0 is matched with the one at the same spot at T1. Those without a match have
 left (**blue**) or arrived (**red**). They are counted per 50 m × 50 m ground sector and listed one
-by one, with their coordinates if T0 is a GeoTIFF. The page also reports vehicle density per
+by one, with their coordinates if T0 is a GeoTIFF. Everything is drawn on the T0 photo, and the sectors
+and the vehicles can be hidden. The page also reports vehicle density per
 hectare at T1. Civilian vehicles are excluded so that ordinary traffic doesn't drown out military
 movement.
 
@@ -56,13 +57,14 @@ show the same area are refused.
 
 **World map.** Results from a GeoTIFF can be saved with the date of the photo. The map then shows the
 latest known state of every saved place, ranks the areas with the most military vehicles per hectare,
-and lists how many each area had on every date. An "as of" date shows the map as it was known then.
+and lists how many each area had on every date. Zoomed in, a heatmap shows where the vehicles stand;
+zoomed out, circles show how many there are. An "as of" date shows the map as it was known then.
 Only the results are saved, not the photos.
 
 ![World map: vehicle density, and what arrived and left, at a depot in Alabama](docs/images/world-map.png)
 
 > **About this example.** Public aerial photos of November 2021 and July 2025, analysed by the model.
-> The dark square is a real vehicle yard that filled up in between. Most of the scattered points around
+> The dark spot is a real vehicle yard that filled up in between. Most of the scattered points around
 > it are detection errors and ordinary traffic, see the limitations below.
 
 The sidebar badge shows whether the inference service is reachable and has a model loaded.
@@ -140,8 +142,11 @@ flowchart LR
   vehicles stand on it, and the map uses the newest photo that shows most of the square. So analysing
   a place twice never counts its vehicles twice, and photos with different borders can be combined.
   Areas are highlighted from 5 vehicles per square: in three real scenes, forest never reached that.
+- **A heatmap that means the same everywhere.** Each vehicle is spread over about 18 m, and the colours
+  stand for fixed densities. A single detection, which is often a mistake, stays faint. The heatmap only
+  shows; counting and ranking use the squares. Ground that was not seen stays empty.
 - **SQLite.** One file, no server. 1,000 saved analyses take about 6 MB, and the page shows them in
-  under half a second.
+  about half a second.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
   FastAPI runs them in its thread pool, and `/health` stays responsive during a long
   detection. A regression test guards this. Ultralytics models are not thread-safe, so a
@@ -157,7 +162,8 @@ flowchart LR
 - **Validation at the edge.** Out-of-range parameters are rejected with 422, unsupported or damaged
   uploads with 400, and images that are too large with 413. Only JPEG, PNG, TIFF, WebP and BMP are
   opened. The .NET client turns FastAPI's validation errors into readable messages for the UI.
-- **Rendering in the browser.** Boxes and heatmaps are drawn as SVG by Blazor components.
+- **Rendering in the browser.** Boxes and movements are drawn as SVG by Blazor components, and the world
+  map by a small JavaScript module.
   The API returns only JSON, with no server-side plotting.
 
 ## Quick start (containers)
@@ -217,7 +223,7 @@ comparison): what was seen in each square of the world map.
 
 ```bash
 cd inference_service && python -m pytest     # 122 tests
-dotnet test MilitaryTrack.slnx               # 35 tests (from the repo root)
+dotnet test MilitaryTrack.slnx               # 40 tests (from the repo root)
 ```
 
 - **Python:** image scaling, GeoTIFF reading, image alignment, vehicle matching, grid and density math, request validation, endpoint behaviour with a fake model
@@ -261,7 +267,7 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
   the corrections were over 2 m off. Without coordinates, the two pairs that compare autumn with
   summer were refused, and small areas often are too. Snow and steep camera angles were not tested.
 - **The world map shows only what was uploaded.** Ground without a square is unknown, not empty, and
-  images without coordinates cannot be saved. Busy industrial ground can look like a small yard: one
+  images without coordinates, or coarser than 0.35 m/px, cannot be saved. Busy industrial ground can look like a small yard: one
   square of the almost empty depot still had 11 "military" vehicles. A yard on the border of two squares
   is split between them. It was checked on three scenes of two US sites.
 - **Each square shows one photo only.** If two photos each show a part of a square, the vehicles in the
