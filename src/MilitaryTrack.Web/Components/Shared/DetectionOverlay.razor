@@ -57,22 +57,21 @@
     [Parameter, EditorRequired]
     public List<Detection> Detections { get; set; } = [];
 
-    private static readonly string[] Palette =
-    [
-        "#e74c3c", "#3498db", "#2ecc71", "#f1c40f", "#9b59b6", "#e67e22"
-    ];
-
-    private static readonly Dictionary<string, string> ColorByClass = new();
-
-    private static string ColorFor(string className)
-    {
-        if (!ColorByClass.TryGetValue(className, out var color))
+    // Fixed colors, so a class looks the same in every image. Shared by all users' circuits,
+    // so it must stay read-only.
+    private static readonly System.Collections.Frozen.FrozenDictionary<string, string> ColorByClass =
+        System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(new Dictionary<string, string>
         {
-            color = Palette[ColorByClass.Count % Palette.Length];
-            ColorByClass[className] = color;
-        }
-        return color;
-    }
+            ["Small_Military_Vehicle"] = "#3498db",
+            ["Large_Military_Vehicle"] = "#f1c40f",
+            ["Armored_Fighting_Vehicle"] = "#e74c3c",
+            ["Military_Construction_Vehicle"] = "#e67e22",
+            ["Civilian_Vehicle"] = "#2ecc71",
+        });
+
+    private const string UnknownClassColor = "#c3c8d0";
+
+    private static string ColorFor(string className) => ColorByClass.GetValueOrDefault(className, UnknownClassColor);
 
     private static string TextLabelMarkup(double x, double y, string color, double fontSize, string text)
     {
