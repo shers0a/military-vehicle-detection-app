@@ -24,6 +24,7 @@ public sealed class WorldMapServiceTests : IDisposable
     private sealed class FixedClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
     private WorldMapService Open()
@@ -307,7 +308,7 @@ public sealed class WorldMapServiceTests : IDisposable
             new DetectionResult { MapCells = [], Location = Somewhere }, new Photo("pole.tif", new DateOnly(2022, 5, 6)))).Message);
 
     [Theory]
-    [InlineData(0.35, 0.35, null)]
+    [InlineData(0.35, 0.3501, null)]
     [InlineData(0.6, 0.3, "T0 is too coarse")]
     [InlineData(0.3, 0.6, "T1 is too coarse")]
     public void TooCoarsePhotosCannotBeSaved(double gsd0, double gsd1, string? problem)
@@ -317,7 +318,7 @@ public sealed class WorldMapServiceTests : IDisposable
         var photo = new Photo("a.tif", new DateOnly(2025, 6, 1));
         if (problem is null)
         {
-            Assert.Null(NewAnalysis.WhyNot(comparison));
+            Assert.Equal([gsd0, gsd1], NewAnalysis.FromComparison(comparison, photo, photo).Observations.Select(o => o.GsdMPerPx));
             Assert.Null(NewAnalysis.WhyNot(detection));
             return;
         }

@@ -144,7 +144,8 @@ flowchart LR
   Areas are highlighted from 5 vehicles per square: in three real scenes, forest never reached that.
 - **A heatmap that means the same everywhere.** Each vehicle is spread over about 18 m, and the colours
   stand for fixed densities. A single detection, which is often a mistake, stays faint. The heatmap only
-  shows; counting and ranking use the squares. Ground that was not seen stays empty.
+  shows; counting and ranking use the squares. Squares that a photo shows only partly are
+  dashed, because the map does not know which part was seen.
 - **SQLite.** One file, no server. 1,000 saved analyses take about 6 MB, and the page shows them in
   about half a second.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
@@ -222,15 +223,16 @@ comparison): what was seen in each square of the world map.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 122 tests
-dotnet test MilitaryTrack.slnx               # 40 tests (from the repo root)
+cd inference_service && python -m pytest     # 123 tests
+dotnet test MilitaryTrack.slnx               # 43 tests (from the repo root)
 ```
 
 - **Python:** image scaling, GeoTIFF reading, image alignment, vehicle matching, grid and density math, request validation, endpoint behaviour with a fake model
   (no weights needed), and a regression test proving `/health` answers during a long inference.
 - **.NET:** `InferenceClient` JSON mapping, culture-invariant form fields and error handling,
   using a stub `HttpMessageHandler`. How saved analyses are combined (newest photo, partly seen squares,
-  repeated and deleted analyses, areas), on a real SQLite file.
+  repeated and deleted analyses, areas), on a real SQLite file. Where the tactical map draws sectors and
+  vehicles. The drawing of the world map has no automated tests.
 - **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): .NET build and tests,
   Python tests, and builds of both container images, on every push. The web container must also be able
   to create its database.
@@ -269,7 +271,8 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 - **The world map shows only what was uploaded.** Ground without a square is unknown, not empty, and
   images without coordinates, or coarser than 0.35 m/px, cannot be saved. Busy industrial ground can look like a small yard: one
   square of the almost empty depot still had 11 "military" vehicles. A yard on the border of two squares
-  is split between them. It was checked on three scenes of two US sites.
+  is split between them. It was checked on three scenes of two US sites, of which
+  one is 0.6 m/px and could no longer be saved.
 - **Each square shows one photo only.** If two photos each show a part of a square, the vehicles in the
   part that only the other one shows are missing. The map says how much of a square was seen.
 - **Counts depend on the confidence threshold.** Analyses saved with different values are not

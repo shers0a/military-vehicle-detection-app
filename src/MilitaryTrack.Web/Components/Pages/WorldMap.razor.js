@@ -31,6 +31,7 @@ export async function create(element, tileUrl, attribution) {
     let shown = { squares: [], areas: [], movements: [] };
     const showForZoom = () => {
         const near = map.getZoom() >= HEAT_FROM_ZOOM;
+        element.toggleAttribute("data-far", !near);
         near ? areas.addTo(map) : areas.remove();
         near ? places.remove() : places.addTo(map);
         [places, movements].forEach(layer => layer.clearLayers());
@@ -137,7 +138,7 @@ function createHeatmap(map) {
             const context = this.canvas.getContext("2d");
             context.putImageData(colour(density, width, height), 0, 0);
 
-            // Not over ground that was not seen.
+            // Not outside the squares. Which part of a square was not seen is not known here: those are dashed.
             context.globalCompositeOperation = "destination-in";
             context.beginPath();
             this.squares.forEach(s => {
@@ -188,18 +189,21 @@ function colour(density, width, height) {
 function drawSquare(s) {
     return L.rectangle([[s.south, s.west], [s.north, s.east]], {
         color: SEEN, weight: 1, opacity: 0.5, fillColor: SEEN, fillOpacity: 0.05,
+        dashArray: s.observedRatio < 0.99 ? "4 4" : null,
     }).bindTooltip(lines(
         `${vehicles(s.military)} in this square`,
         `${s.densityPerHa.toFixed(1)} per hectare on average, ${Math.round(s.observedRatio * 100)}% of the square seen`,
         `Photo of ${s.takenOn}`), { sticky: true });
 }
 
+const LARGEST_CIRCLE = 56;
+
 /** Squares with vehicles that would overlap as circles become one, starting with the fullest. */
 function groupPlaces({ squares, areas }, map) {
     const places = [];
     for (const square of squares.filter(s => s.military > 0).sort((a, b) => b.military - a.military)) {
         const at = map.project([(square.north + square.south) / 2, (square.west + square.east) / 2]);
-        let place = places.find(p => Math.abs(p.at.x - at.x) < 44 && Math.abs(p.at.y - at.y) < 44);
+        let place = places.find(p => Math.abs(p.at.x - at.x) < LARGEST_CIRCLE && Math.abs(p.at.y - at.y) < LARGEST_CIRCLE);
         if (!place) {
             place = { at, military: 0, bounds: L.latLngBounds([]), areas: [] };
             places.push(place);
@@ -212,9 +216,10 @@ function groupPlaces({ squares, areas }, map) {
 }
 
 function drawPlace(p, map) {
-    const size = Math.min(24 + 2 * Math.sqrt(p.military), 60);
+    const size = Math.min(24 + 2 * Math.sqrt(p.military), LARGEST_CIRCLE);
     const icon = L.divIcon({ className: `place-marker${p.areas.length > 0 ? "" : " few"}`, html: `${p.military}`, iconSize: [size, size] });
-    return L.marker(p.centre, { icon, alt: vehicles(p.military), keyboard: true, zIndexOffset: p.military })
+    return L.marker(p.centre, { icon, zIndexOffset: p.military })
+        .on("add", label(vehicles(p.military)))
         .bindTooltip(lines(vehicles(p.military),
             ...p.areas.slice(0, 5).map(a => `Area ${a.rank}: ${a.name ?? "no name"}, ${a.military}`),
             ...(p.areas.length > 5 ? [`and ${p.areas.length - 5} more areas`] : [])))
@@ -235,11 +240,15 @@ function drawMovement(m, radius) {
 /** The number from the list, on the corner of the densest square: in its middle it would hide the vehicles. */
 function drawArea(a, rank, map) {
     const icon = L.divIcon({ className: "area-marker", html: `${rank}`, iconSize: [24, 24] });
-    return L.marker([a.north, a.west], { icon, alt: `Area ${rank}`, keyboard: true })
+    return L.marker([a.north, a.west], { icon })
+        .on("add", label(`Area ${rank}${a.name ? `: ${a.name}` : ""}`))
         .bindTooltip(lines(a.name ?? `Area ${rank}`, `${vehicles(a.military)} in ${a.squareCount} ${a.squareCount === 1 ? "square" : "squares"}`,
             `Up to ${a.peakDensityPerHa.toFixed(1)} per hectare`, `Newest photo: ${a.newest}`))
         .on("click", () => map.setView([a.latitude, a.longitude], 17));
 }
+
+/** For screen readers: Leaflet only names markers that are images. */
+const label = text => event => event.target.getElement().setAttribute("aria-label", text);
 
 /** As text, never as HTML: names come from the user. */
 function lines(...texts) {

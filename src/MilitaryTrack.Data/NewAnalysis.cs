@@ -34,7 +34,7 @@ public static class NewAnalysis
             return $"{image} shows no ground that can be placed on the world map: it is empty, or too close to a pole.";
         }
 
-        return gsd > CoarsestGsdMPerPx
+        return gsd > CoarsestGsdMPerPx * 1.01 // a file of exactly this resolution measures slightly more or less on the ground
             ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"{image} is too coarse for the world map ({gsd:0.##} m/px, it needs {CoarsestGsdMPerPx} or finer): most vehicles are probably missed, and it could replace a better count of the same place.")
             : null;

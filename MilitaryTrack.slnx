@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/MilitaryTrack.Core.Tests/MilitaryTrack.Core.Tests.csproj" />
     <Project Path="tests/MilitaryTrack.Data.Tests/MilitaryTrack.Data.Tests.csproj" />
+    <Project Path="tests/MilitaryTrack.Web.Tests/MilitaryTrack.Web.Tests.csproj" />
   </Folder>
 </Solution>

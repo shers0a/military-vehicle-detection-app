@@ -141,7 +141,8 @@ def check_size(image: np.ndarray, gsd_m_per_px: float, settings: Settings):
 
 
 def coarse_image_warning(gsd_m_per_px: float, settings: Settings, name: str = "The image") -> str | None:
-    if gsd_m_per_px <= settings.coarse_gsd_m_per_px:
+    # 1% of tolerance: a file of exactly this resolution measures slightly more or less on the ground.
+    if gsd_m_per_px <= settings.coarse_gsd_m_per_px * 1.01:
         return None
     return (
         f"{name} is too coarse for reliable counts ({gsd_m_per_px:.2g} m/px, the model needs "

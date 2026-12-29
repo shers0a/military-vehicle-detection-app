@@ -99,4 +99,5 @@ def test_thin_image_cannot_get_around_the_limit_by_its_padding(fake_model):
 
 def test_only_coarse_images_get_a_warning():
     assert detection.coarse_image_warning(0.3, SETTINGS) is None
+    assert detection.coarse_image_warning(0.35 / 0.9996, SETTINGS) is None  # a 0.35 m UTM file, on the ground
     assert "0.6 m/px" in detection.coarse_image_warning(0.6, SETTINGS)

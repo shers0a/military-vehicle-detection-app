@@ -1,13 +1,13 @@
 @* What arrived and left, drawn on the T0 photo: a dot for each vehicle, over a tinted grid with the count per sector.
    Red and filled = arrived, blue and hollow = left, both = a split sector, grey = not covered by both images. *@
 
-@* The whole picture fits on the screen. *@
-<div class="heatmap-container" style="max-width: min(1000px, @N(85.0 * Result.ImageWidth / Result.ImageHeight)vh)">
+<div>
     <div class="heatmap-switches">
         <label><input type="checkbox" @bind="_showSectors" /> Sectors</label>
         <label><input type="checkbox" @bind="_showVehicles" /> Vehicles</label>
     </div>
     <svg viewBox="0 0 @Result.ImageWidth @Result.ImageHeight" class="heatmap-svg" role="img"
+         style="max-width: min(1000px, @N(85.0 * Result.ImageWidth / Result.ImageHeight)vh)"
          aria-label="@($"T0 photo with {Result.Arrived.Count} arrived and {Result.Left.Count} left vehicles")">
         <image href="@ImageUrl" width="@Result.ImageWidth" height="@Result.ImageHeight" preserveAspectRatio="none" />
         @if (_showSectors)
@@ -30,7 +30,7 @@
 </div>
 
 <style>
-    .heatmap-container { min-width: 16rem; }
+    /* The whole picture fits on the screen. */
     .heatmap-svg { display: block; width: 100%; height: auto; border: 1px solid #d7dbe2; }
     .heatmap-switches, .heatmap-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0.5rem 0; font-size: 0.85rem; }
     .heatmap-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }

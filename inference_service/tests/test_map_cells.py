@@ -122,8 +122,8 @@ def test_comparison_returns_the_same_ground_for_both_dates(client_with_fake_mode
 
 
 def test_comparison_describes_only_the_shared_part_of_two_complete_files(client_with_fake_model):
-    # T1 lies 90 m further east, so half of T0 is seen on both dates.
-    east = rasterio.Affine.translation(90, 0) @ UTM_ORIGIN
+    # T1 is coarser and lies 90 m further east, so half of T0 is seen on both dates.
+    east = rasterio.Affine.translation(90, 0) @ UTM_ORIGIN @ rasterio.Affine.scale(1.5)
     body = client_with_fake_model.post(
         "/api/v1/tactical-map",
         files={
@@ -133,7 +133,7 @@ def test_comparison_describes_only_the_shared_part_of_two_complete_files(client_
     ).json()
 
     assert sum(c["observed_ha"] for c in body["map_cells_t0"]) == pytest.approx(90 * 180 / 10_000, rel=0.02)
-    assert body["gsd_t1_m_per_px"] == pytest.approx(0.3, rel=0.01)
+    assert (body["gsd_m_per_px"], body["gsd_t1_m_per_px"]) == pytest.approx((0.3, 0.45), rel=0.01)
 
 
 def test_images_without_coordinates_have_no_squares(client_with_fake_model):

@@ -75,7 +75,7 @@
         })
     </p>
     <MovementHeatmap Result="_result" ImageUrl="@_imageT0!.DataUrl" />
-    <p class="hint">Drawn on the T0 photo, so vehicles that arrived stand on ground that was still empty. A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
+    <p class="hint">Drawn on the T0 photo, so a vehicle that arrived should stand on empty ground. If the photo shows a vehicle under a red dot, or none under a blue one, the detection is probably wrong. A vehicle counts as moved only if the other date shows nothing at its spot, not even a weak detection.</p>
     <MovedVehicles Title="Arrived" Vehicles="_result.Arrived" />
     <MovedVehicles Title="Left" Vehicles="_result.Left" />
     <SavePanel @key="_result" PhotoNames="[_imageT0!.FileName, _imageT1!.FileName]" WhyNot="@NewAnalysis.WhyNot(_result)"
