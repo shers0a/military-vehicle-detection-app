@@ -54,6 +54,10 @@ public sealed class TacticalMapResult
     [JsonPropertyName("grid_size_m")]
     public double GridSizeM { get; set; }
 
+    /// <summary>Of T0; null if its file has no coordinates.</summary>
+    [JsonPropertyName("location")]
+    public GeoLocation? Location { get; set; }
+
     [JsonPropertyName("confidence_threshold_applied")]
     public double ConfidenceThresholdApplied { get; set; }
 

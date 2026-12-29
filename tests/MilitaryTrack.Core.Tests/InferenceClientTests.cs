@@ -36,9 +36,10 @@ public class InferenceClientTests
             {
               "image_width": 200, "image_height": 100, "total_objects": 1,
               "counts": { "Armored_Fighting_Vehicle": 1 },
-              "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30] } ],
+              "detections": [ { "class_name": "Armored_Fighting_Vehicle", "confidence": 0.9, "bbox": [10, 10, 30, 30], "latitude": 33.6, "longitude": -85.9 } ],
               "model_device": "cpu", "confidence_threshold_applied": 0.35,
-              "gsd_m_per_px": 0.6, "warnings": ["too coarse"]
+              "gsd_m_per_px": 0.6, "warnings": ["too coarse"],
+              "location": { "latitude": 33.61, "longitude": -85.98, "bounds": [-86, 33, -85, 34], "crs": "EPSG:26916" }
             }
             """);
 
@@ -47,9 +48,26 @@ public class InferenceClientTests
         Assert.Equal(200, result.ImageWidth);
         Assert.Equal(1, result.Counts["Armored_Fighting_Vehicle"]);
         Assert.Equal([10.0, 10, 30, 30], result.Detections.Single().Bbox);
+        Assert.Equal((33.6, -85.9), (result.Detections[0].Latitude, result.Detections[0].Longitude));
+        Assert.Equal((33.61, -85.98), (result.Location!.Latitude, result.Location.Longitude));
+        Assert.Equal([-86.0, 33, -85, 34], result.Location.Bounds);
         Assert.Equal("cpu", result.ModelDevice);
         Assert.Equal(0.6, result.GsdMPerPx);
         Assert.Equal(["too coarse"], result.Warnings);
+    }
+
+    [Theory]
+    [InlineData("""{ "image_width": 9000, "gsd_m_per_px": null, "location": null, "jpeg_base64": "/9j/" }""", null, null)]
+    [InlineData("""{ "image_width": 9000, "gsd_m_per_px": 0.3, "location": { "crs": "EPSG:4326" }, "jpeg_base64": "/9j/" }""", 0.3, "EPSG:4326")]
+    public async Task GetPreviewAsync_MapsFilesWithAndWithoutCoordinates(string json, double? gsd, string? crs)
+    {
+        var (client, handler) = CreateClient(HttpStatusCode.OK, json);
+
+        var preview = await client.GetPreviewAsync(FakeImage(), "a.tif");
+
+        Assert.Contains("name=file; filename=a.tif", handler.LastRequestBody);
+        Assert.Equal((9000, "/9j/"), (preview.ImageWidth, preview.JpegBase64));
+        Assert.Equal((gsd, crs), (preview.GsdMPerPx, preview.Location?.Crs));
     }
 
     [Fact]

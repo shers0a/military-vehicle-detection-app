@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from .. import detection
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
 from ..schemas import DetectResponse, Detection
-from .uploads import read_rgb_image
+from .uploads import read_image
 
 router = APIRouter(tags=["detect"])
 
@@ -29,30 +29,36 @@ def detect_objects(
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
     slice_size = slice_size if slice_size is not None else settings.default_slice_size
     overlap_ratio = overlap_ratio if overlap_ratio is not None else settings.default_overlap_ratio
-    gsd_m_per_px = gsd_m_per_px if gsd_m_per_px is not None else settings.default_gsd_m_per_px
 
-    image = read_rgb_image(file)
-    image_np = np.array(image)
+    image = read_image(file)
+    gsd_m_per_px, warnings = image.choose_resolution(gsd_m_per_px, settings.default_gsd_m_per_px)
 
     try:
-        objects = detection.find_objects(image_np, gsd_m_per_px, model, slice_size, overlap_ratio, settings)
+        objects = detection.find_objects(image.pixels, gsd_m_per_px, model, slice_size, overlap_ratio, settings)
     except detection.AreaTooLargeError as e:
         raise HTTPException(status_code=413, detail=str(e))
     predictions = detection.filter_by_confidence(objects, confidence_threshold)
-    warning = detection.coarse_image_warning(gsd_m_per_px, settings)
+    warnings = image.warnings + warnings
+    if coarse := detection.coarse_image_warning(gsd_m_per_px, settings):
+        warnings.append(coarse)
 
     detections = [
         Detection(class_name=obj.class_name, confidence=obj.confidence, bbox=list(obj.bbox)) for obj in predictions
     ]
+    if image.geo:
+        positions = image.geo.to_lon_lat(np.array([obj.center for obj in predictions]))
+        for item, (longitude, latitude) in zip(detections, positions):
+            item.longitude, item.latitude = longitude, latitude
 
     return DetectResponse(
-        image_width=image.width,
-        image_height=image.height,
+        image_width=image.pixels.shape[1],
+        image_height=image.pixels.shape[0],
         total_objects=len(detections),
         counts=detection.get_class_counts(predictions),
         detections=detections,
         model_device=settings.resolve_device(),
         confidence_threshold_applied=confidence_threshold,
         gsd_m_per_px=gsd_m_per_px,
-        warnings=[warning] if warning else [],
+        location=image.location,
+        warnings=warnings,
     )

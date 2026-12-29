@@ -22,6 +22,16 @@ public sealed class InferenceClient(HttpClient httpClient)
         return await ReadOrThrowAsync<ServiceConfig>(response, ct);
     }
 
+    /// <summary>A JPEG version of an image the browser cannot show, with what the file says about itself.</summary>
+    public async Task<ImagePreview> GetPreviewAsync(Stream imageStream, string fileName, CancellationToken ct = default)
+    {
+        using var content = new MultipartFormDataContent();
+        AddFile(content, imageStream, fileName, "file");
+
+        var response = await httpClient.PostAsync("api/v1/preview", content, ct);
+        return await ReadOrThrowAsync<ImagePreview>(response, ct);
+    }
+
     public async Task<DetectionResult> DetectAsync(
         Stream imageStream,
         string fileName,

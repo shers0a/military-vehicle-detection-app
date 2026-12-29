@@ -1,0 +1,168 @@
+"""Reads TIFF files: their pixels as ordinary 8-bit RGB, and where on Earth they are."""
+
+import logging
+import warnings
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+import rasterio
+from rasterio.enums import ColorInterp
+from rasterio.errors import NotGeoreferencedWarning
+from rasterio.warp import transform as transform_coordinates
+
+logger = logging.getLogger(__name__)
+
+WGS84 = "EPSG:4326"
+EARTH_RADIUS_M = 6_378_137.0
+EARTH_ECCENTRICITY_SQ = 0.00669437999014
+
+# Brightness range kept when converting 16-bit data to 8-bit, per colour. The same cut as GIS tools
+# use, so a few very bright roofs do not leave the rest of the image black.
+STRETCH_PERCENTILES = (2, 98)
+MAX_STRETCH_SAMPLES = 1_000_000
+MAX_PIXEL_ASPECT = 1.02
+MIN_MISSING_RATIO_TO_REPORT = 0.01
+
+# No sidecar files and no directory listing: only the uploaded bytes are read.
+GDAL_OPTIONS = {"GDAL_PAM_ENABLED": "NO", "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR"}
+
+
+class TooManyPixelsError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class GeoReference:
+    crs: rasterio.crs.CRS
+    transform: rasterio.Affine  # pixels -> coordinates in `crs`
+    gsd_m_per_px: float  # real metres on the ground, also when `crs` uses degrees
+
+    def to_lon_lat(self, points: np.ndarray) -> np.ndarray:
+        """Pixels (N, 2) to longitude and latitude (N, 2)."""
+        return _to_lon_lat(self.crs, self.transform, points)
+
+
+@dataclass(frozen=True)
+class TiffImage:
+    pixels: np.ndarray  # RGB, uint8
+    geo: GeoReference | None
+    warnings: list[str]
+
+
+def is_tiff(first_bytes: bytes) -> bool:
+    return first_bytes[:4] in (b"II*\0", b"MM\0*", b"II+\0", b"MM\0+")  # the last two are BigTIFF
+
+
+def read_tiff(file, max_pixels: int) -> TiffImage:
+    # Only the GeoTIFF driver: some of GDAL's other formats can point to other files or URLs.
+    with warnings.catch_warnings(), rasterio.Env(**GDAL_OPTIONS):
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with rasterio.open(file, driver="GTiff") as source:
+            # The limit is meant for 8-bit images, so deeper pixels count for more.
+            if source.width * source.height * np.dtype(source.dtypes[0]).itemsize > max_pixels:
+                raise TooManyPixelsError
+            pixels, notes = _read_rgb(source)
+            crs, transform = source.crs, source.transform
+
+    if crs is None or transform.is_identity or transform.is_degenerate:
+        return TiffImage(pixels, None, [*notes, "The file has no map coordinates; it is treated as a normal image."])
+    try:
+        pixels, geo = _square_pixels(pixels, crs, transform)
+    except Exception as e:  # GDAL has its own error types here, which rasterio does not export
+        logger.warning("Coordinates ignored: %s", e)
+        return TiffImage(
+            pixels, None, [*notes, "The map coordinates in the file cannot be used; it is treated as a normal image."]
+        )
+    return TiffImage(pixels, geo, notes)
+
+
+def _read_rgb(source) -> tuple[np.ndarray, list[str]]:
+    notes = []
+    kinds = list(source.colorinterp)
+    rgb = (ColorInterp.red, ColorInterp.green, ColorInterp.blue)
+
+    if kinds[0] == ColorInterp.palette:
+        colors = np.zeros((256, 3), dtype=np.uint8)
+        for index, color in source.colormap(1).items():
+            if index < 256:
+                colors[index] = color[:3]
+        return colors[source.read(1)], notes
+
+    if all(kind in kinds for kind in rgb):
+        bands = [kinds.index(kind) + 1 for kind in rgb]
+    elif source.count >= 3:
+        bands = [1, 2, 3]
+        notes.append("The file does not say which bands are red, green and blue; bands 1, 2 and 3 were used.")
+    else:
+        bands = [1]
+
+    valid = source.read_masks(bands).max(axis=0) > 0
+    channels = []
+    for band in bands:
+        values = source.read(band)
+        if np.issubdtype(values.dtype, np.floating):
+            valid &= np.isfinite(values)
+        channels.append(values if values.dtype == np.uint8 else _to_8_bit(values, valid))
+    pixels = np.dstack(channels if len(channels) == 3 else channels * 3)
+    pixels[~valid] = 0
+
+    missing = 1 - valid.mean()
+    if missing >= MIN_MISSING_RATIO_TO_REPORT:
+        notes.append(f"{missing:.0%} of the image has no data. Vehicles there cannot be seen.")
+    return pixels, notes
+
+
+def _to_8_bit(values: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    step = max(1, int(np.sqrt(values.size / MAX_STRETCH_SAMPLES)))
+    sample = values[::step, ::step][valid[::step, ::step]]
+    if sample.size == 0:
+        return np.zeros(values.shape, dtype=np.uint8)
+    low, high = np.percentile(sample, STRETCH_PERCENTILES)
+    scaled = (values.astype(np.float32) - low) * (255 / max(high - low, 1e-9))
+    return np.clip(np.nan_to_num(scaled), 0, 255).astype(np.uint8)
+
+
+def _square_pixels(pixels: np.ndarray, crs, transform) -> tuple[np.ndarray, GeoReference]:
+    """Files in degrees have pixels that are narrower than they are tall. The model, the grid and the
+    areas all need square ones."""
+    h, w = pixels.shape[:2]
+    width_m, height_m = _pixel_size_m(crs, transform, w, h)
+    gsd = min(width_m, height_m)
+    if max(width_m, height_m) / gsd > MAX_PIXEL_ASPECT:
+        new_w, new_h = round(w * width_m / gsd), round(h * height_m / gsd)
+        pixels = cv2.resize(pixels, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+        x, y = w / new_w, h / new_h
+        t = transform
+        transform = rasterio.Affine(t.a * x, t.b * y, t.c, t.d * x, t.e * y, t.f)
+    return pixels, GeoReference(crs, transform, gsd)
+
+
+def _pixel_size_m(crs, transform, w: int, h: int) -> tuple[float, float]:
+    """Measured on the ground in the middle of the image. The units of the file cannot be trusted for
+    this: they can be degrees, feet, or web-map metres that are far too long away from the equator."""
+    step = 10.0
+    middle = np.array([w / 2, h / 2])
+    lon_lat = _to_lon_lat(crs, transform, middle + [[0, 0], [step, 0], [0, step]])
+    latitude = np.radians(lon_lat[0, 1])
+    curvature = 1 - EARTH_ECCENTRICITY_SQ * np.sin(latitude) ** 2
+    m_per_radian_lon = EARTH_RADIUS_M / np.sqrt(curvature) * np.cos(latitude)
+    m_per_radian_lat = EARTH_RADIUS_M * (1 - EARTH_ECCENTRICITY_SQ) / curvature**1.5
+    offsets_m = np.radians(lon_lat[1:] - lon_lat[0]) * [m_per_radian_lon, m_per_radian_lat]
+    width_m, height_m = np.hypot(offsets_m[:, 0], offsets_m[:, 1]) / step
+    if not (0 < width_m < np.inf and 0 < height_m < np.inf):
+        raise ValueError(f"pixel size {width_m} x {height_m} m")
+    return float(width_m), float(height_m)
+
+
+def _to_lon_lat(crs, transform, points: np.ndarray) -> np.ndarray:
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+    if len(points) == 0:
+        return points
+    x, y, t = points[:, 0], points[:, 1], transform
+    xs, ys = t.a * x + t.b * y + t.c, t.d * x + t.e * y + t.f
+    lon, lat = transform_coordinates(crs, WGS84, xs, ys)
+    result = np.column_stack([lon, lat])
+    if not np.isfinite(result).all() or np.abs(result[:, 1]).max() > 90:
+        raise ValueError("coordinates outside the Earth")
+    return result

@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from .. import alignment, detection, tactical
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
 from ..schemas import TacticalMapResponse
-from .uploads import read_rgb_image
+from .uploads import read_image
 
 router = APIRouter(tags=["tactical"])
 
@@ -23,22 +23,22 @@ def tactical_map(
 ):
     settings = get_settings()
     confidence_threshold = confidence_threshold if confidence_threshold is not None else settings.default_confidence_threshold
-    gsd_m_per_px = gsd_m_per_px if gsd_m_per_px is not None else settings.default_gsd_m_per_px
     grid_size_m = grid_size_m if grid_size_m is not None else settings.default_grid_size_m
-
-    # A sector smaller than one pixel would explode the number of grid cells.
-    if grid_size_m < gsd_m_per_px:
-        raise HTTPException(
-            status_code=422,
-            detail=f"grid_size_m ({grid_size_m}) must be at least one pixel wide (gsd_m_per_px = {gsd_m_per_px}).",
-        )
 
     model = request.app.state.model
     if model is None:
         raise HTTPException(status_code=503, detail=request.app.state.model_error)
 
-    image_t0 = np.array(read_rgb_image(file_t0))
-    image_t1 = np.array(read_rgb_image(file_t1))
+    upload_t0, upload_t1 = read_image(file_t0), read_image(file_t1)
+    image_t0, image_t1 = upload_t0.pixels, upload_t1.pixels
+    gsd_m_per_px, resolution_notes = upload_t0.choose_resolution(gsd_m_per_px, settings.default_gsd_m_per_px)
+
+    # A sector smaller than one pixel would explode the number of grid cells.
+    if grid_size_m < gsd_m_per_px:
+        raise HTTPException(
+            status_code=422,
+            detail=f"grid_size_m ({grid_size_m:g}) must be at least one pixel wide (gsd_m_per_px = {gsd_m_per_px:.3g}).",
+        )
 
     img_h, img_w = image_t0.shape[:2]
     bins_x, bins_y = tactical.calculate_grid_dimensions(img_w, img_h, gsd_m_per_px, grid_size_m)
@@ -78,7 +78,13 @@ def tactical_map(
         detection.coarse_image_warning(gsd_m_per_px, settings, "T0"),
         detection.coarse_image_warning(gsd_t1, settings, "T1"),
     ]
-    warnings = [warning for warning in coarse if warning]
+    warnings = [f"T0: {note}" for note in upload_t0.warnings] + [f"T1: {note}" for note in upload_t1.warnings]
+    warnings += resolution_notes + [warning for warning in coarse if warning]
+    if upload_t0.geo is None and upload_t1.geo and abs(gsd_t1 / upload_t1.geo.gsd_m_per_px - 1) > 0.05:
+        warnings.append(
+            f"The T1 file says {upload_t1.geo.gsd_m_per_px:.3g} m/px, which would make T0 "
+            f"{upload_t1.geo.gsd_m_per_px / aligned.scale:.3g} m/px instead of {gsd_m_per_px:g}. Check the resolution."
+        )
     ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
     if ignored_t0 or ignored_t1:
         warnings.append(
@@ -109,6 +115,7 @@ def tactical_map(
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
         grid_size_m=grid_size_m,
+        location=upload_t0.location,
         confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )

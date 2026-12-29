@@ -18,10 +18,30 @@ class ConfigResponse(BaseModel):
     default_grid_size_m: float
 
 
+class GeoLocation(BaseModel):
+    """Where an image lies on Earth, in WGS84 degrees."""
+
+    latitude: float = Field(description="Of the image center")
+    longitude: float = Field(description="Of the image center")
+    bounds: list[float] = Field(description="[west, south, east, north]")
+    crs: str = Field(description="Coordinate system of the file, e.g. EPSG:26916")
+
+
+class PreviewResponse(BaseModel):
+    image_width: int
+    image_height: int
+    gsd_m_per_px: float | None = Field(description="From the file; null if it does not say")
+    location: GeoLocation | None = None
+    jpeg_base64: str = Field(description="The image as JPEG, at most 2000 px wide or tall")
+    warnings: list[str] = []
+
+
 class Detection(BaseModel):
     class_name: str
     confidence: float
     bbox: list[float] = Field(description="[x_min, y_min, x_max, y_max] in original image pixels")
+    latitude: float | None = Field(None, description="Of the box center; null if the file has no coordinates")
+    longitude: float | None = None
 
 
 class DetectResponse(BaseModel):
@@ -33,6 +53,7 @@ class DetectResponse(BaseModel):
     model_device: str
     confidence_threshold_applied: float
     gsd_m_per_px: float
+    location: GeoLocation | None = None
     warnings: list[str] = []
 
 
@@ -52,5 +73,6 @@ class TacticalMapResponse(BaseModel):
     density_t1_veh_per_ha: float
     gsd_m_per_px: float = Field(description="Resolution of T0; that of T1 follows from the alignment")
     grid_size_m: float
+    location: GeoLocation | None = Field(None, description="Of T0")
     confidence_threshold_applied: float
     warnings: list[str] = []

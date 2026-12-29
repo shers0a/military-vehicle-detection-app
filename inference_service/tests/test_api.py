@@ -18,57 +18,8 @@ from app import detection
 from app.config import get_settings
 from app.main import create_app
 
+from conftest import fake_prediction, make_client, png_bytes, to_png
 from scenes import make_scene, relight
-
-
-def fake_prediction(class_name, score, bbox):
-    return SimpleNamespace(
-        category=SimpleNamespace(name=class_name),
-        score=SimpleNamespace(value=score),
-        bbox=SimpleNamespace(to_xyxy=lambda: bbox),
-    )
-
-
-def png_bytes(width=200, height=100):
-    buffer = io.BytesIO()
-    Image.new("RGB", (width, height)).save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def to_png(pixels):
-    buffer = io.BytesIO()
-    Image.fromarray(pixels).save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def make_client(model):
-    # Not used as a context manager, so the lifespan (which loads real weights) never runs.
-    app = create_app()
-    app.state.settings = get_settings()
-    app.state.model = model
-    app.state.model_error = None if model else "No model weights found (test)"
-    return TestClient(app)
-
-
-@pytest.fixture
-def client_without_model():
-    return make_client(model=None)
-
-
-@pytest.fixture
-def client_with_fake_model(monkeypatch):
-    predictions = [
-        fake_prediction("Armored_Fighting_Vehicle", 0.90, [10, 10, 30, 30]),
-        fake_prediction("Armored_Fighting_Vehicle", 0.80, [50, 10, 70, 30]),
-        fake_prediction("Civilian_Vehicle", 0.60, [100, 50, 120, 70]),
-        fake_prediction("Small_Military_Vehicle", 0.10, [150, 50, 160, 60]),  # below default threshold
-    ]
-    monkeypatch.setattr(
-        detection,
-        "run_sliced_detection",
-        lambda *args, **kwargs: SimpleNamespace(object_prediction_list=predictions),
-    )
-    return make_client(model=object())
 
 
 def test_health_reports_degraded_without_model(client_without_model):
@@ -148,14 +99,25 @@ def test_detect_rejects_damaged_image(client_with_fake_model, data):
     assert "damaged" in response.json()["detail"]
 
 
-def test_detect_rejects_damaged_image_whatever_the_decoder_raises(client_with_fake_model):
-    # Some of Pillow's decoders fail with unexpected types; a truncated QOI raises IndexError.
-    data = noise_image_bytes("QOI")
+def test_decoder_errors_of_any_type_mean_a_damaged_file(client_with_fake_model, monkeypatch):
+    # Decoders fail with many types: OSError, SyntaxError, IndexError, ...
+    monkeypatch.setattr(Image.Image, "convert", lambda *args: [][0])
 
-    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.qoi", data[: len(data) * 8 // 10])})
+    response = client_with_fake_model.post("/api/v1/detect", files={"file": ("broken.png", png_bytes())})
 
     assert response.status_code == 400
     assert "damaged" in response.json()["detail"]
+
+
+def test_formats_that_run_code_or_are_rarely_tested_are_not_opened(client_with_fake_model):
+    # Pillow would hand an EPS file, which is a program, to Ghostscript.
+    for image_format in ("EPS", "QOI"):
+        response = client_with_fake_model.post(
+            "/api/v1/detect", files={"file": ("image.png", noise_image_bytes(image_format))}
+        )
+
+        assert response.status_code == 400
+        assert "not a supported image" in response.json()["detail"]
 
 
 def test_oversized_image_is_rejected_even_after_sahi_disables_pillows_limit(client_with_fake_model, monkeypatch):
@@ -215,8 +177,8 @@ def test_too_large_an_area_is_refused(client_with_fake_model):
     assert "6000 x 6000 m" in detect.json()["detail"]
 
 
-def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_without_model):
-    response = client_without_model.post(
+def test_tactical_map_rejects_grid_smaller_than_a_pixel(client_with_fake_model):
+    response = client_with_fake_model.post(
         "/api/v1/tactical-map",
         files={"file_t0": ("t0.png", png_bytes()), "file_t1": ("t1.png", png_bytes())},
         data={"gsd_m_per_px": "0.5", "grid_size_m": "0.1"},

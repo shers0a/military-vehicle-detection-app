@@ -109,6 +109,10 @@ flowchart LR
   constructed. The model therefore loads once at startup with a low floor (0.05), and the
   user's threshold is applied after inference, so it can change per request without
   reloading 50 MB of weights.
+- **GeoTIFF.** `rasterio` reads the position and the resolution on the ground from the file, also
+  for files in degrees or web-map metres. 16-bit images are stretched to 8 bits, and files in
+  degrees are resized to square pixels. Browsers cannot show TIFF, so the service also returns a
+  small JPEG preview.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
   FastAPI runs them in its thread pool, and `/health` stays responsive during a long
   detection. A regression test guards this. Ultralytics models are not thread-safe, so a
@@ -119,9 +123,9 @@ flowchart LR
   T0 with SIFT feature matching and RANSAC. If fewer than 15 matching points agree on one
   shift, rotation and scale, the pair is rejected before any inference runs. Detection still
   uses the original images; only the vehicle positions are moved.
-- **Validation at the edge.** Out-of-range parameters are rejected with 422, and non-image or
-  damaged uploads with 400, and images over about 179 megapixels with 413. The .NET client turns FastAPI's validation errors into readable messages
-  for the UI.
+- **Validation at the edge.** Out-of-range parameters are rejected with 422, unsupported or damaged
+  uploads with 400, and images that are too large with 413. Only JPEG, PNG, TIFF, WebP and BMP are
+  opened. The .NET client turns FastAPI's validation errors into readable messages for the UI.
 - **Rendering in the browser.** Boxes and heatmaps are drawn as SVG by Blazor components.
   The API returns only JSON, with no server-side plotting.
 
@@ -165,17 +169,21 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 |---|---|---|
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
+| `POST` | `/api/v1/preview` | `file`: a JPEG version, plus the size, resolution and position the file states |
 | `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9], `gsd_m_per_px` [0.01–100] |
 | `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0) [0.01–100], `grid_size_m` (up to 100,000 m, at most 10,000 sectors) |
+
+A GeoTIFF states its own resolution, so `gsd_m_per_px` is ignored for it. Its detections also get a
+latitude and longitude.
 
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 49 tests
-dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
+cd inference_service && python -m pytest     # 72 tests
+dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 
-- **Python:** image alignment, grid and density math, request validation, endpoint behaviour with a fake model
+- **Python:** image scaling, GeoTIFF reading, image alignment, grid and density math, request validation, endpoint behaviour with a fake model
   (no weights needed), and a regression test proving `/health` answers during a long inference.
 - **.NET:** `InferenceClient` JSON mapping, culture-invariant form fields and error handling,
   using a stub `HttpMessageHandler`.
@@ -185,7 +193,7 @@ dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
 ## Repository layout
 
 ```
-inference_service/       FastAPI service: app/ (routers, detection, alignment, tactical math), tests/, Dockerfile
+inference_service/       FastAPI service: app/ (routers, detection, GeoTIFF, alignment, tactical math), tests/, Dockerfile
 src/MilitaryTrack.Core/  .NET class library: InferenceClient + DTOs
 src/MilitaryTrack.Web/   Blazor Server UI, Dockerfile
 tests/                   .NET tests (xUnit)
@@ -199,14 +207,13 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 ## Limitations & roadmap
 
 - **Small validation split.** See the caveat above.
-- **The resolution must be right and at least 0.35 m/px.** Coarser images get a warning, because
+- **The resolution must be right, and 0.35 m/px or finer.** Coarser images get a warning, because
   most vehicles are missed. One request covers at most about 1.4 km².
 - **Alignment is tested on simulated date changes only** (light, noise, resolution, replaced
   content), because the dataset has no real before/after pairs. Snow, another season or a very
   different camera angle may cause a valid pair to be refused.
-- **Pixel grid, not geographic coordinates.** The resolution of T0 is entered by hand and the
-  map has no real-world position. Georeferenced input (GeoTIFF) and a map view
-  are natural next steps.
+- **No map view yet.** GeoTIFF files give real positions, but the results are not drawn on a map.
+  For other formats, the resolution is entered by hand and the position is unknown.
 - **Synchronous CPU inference** is fine for single tiles. Large mosaics would need a GPU,
   batching and a background job queue.
 - **Wide-area monitoring (Phase 2).** The idea is to watch large areas with free Sentinel-2
