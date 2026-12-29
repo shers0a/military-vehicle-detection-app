@@ -69,8 +69,11 @@
     [Parameter, EditorRequired]
     public int BinsY { get; set; }
 
-    private double MaxAbs =>
-        Matrix.Length == 0 ? 1.0 : System.Math.Max(1.0, Matrix.SelectMany(row => row).Select(v => System.Math.Abs(v ?? 0)).DefaultIfEmpty(0).Max());
+    // Computed once per matrix: every cell needs it, and there can be 10,000 of them.
+    private double MaxAbs { get; set; } = 1.0;
+
+    protected override void OnParametersSet() =>
+        MaxAbs = System.Math.Max(1.0, Matrix.SelectMany(row => row).Select(v => System.Math.Abs(v ?? 0)).DefaultIfEmpty(0).Max());
 
     private string CellMarkup(int x, int y, double? change)
     {

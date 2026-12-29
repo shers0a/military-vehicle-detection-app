@@ -20,15 +20,15 @@
 <div class="controls">
     <label title="Detections below this confidence are ignored">
         Confidence threshold
-        <input type="number" step="0.05" min="0" max="1" @bind="_confidenceThreshold" />
+        <input type="number" step="0.05" min="0" max="1" @bind="_confidenceThreshold" placeholder="default" />
     </label>
     <label title="Ground size of one T0 pixel. The resolution of T1 is measured automatically.">
         T0 resolution (m/px)
-        <input type="number" step="any" min="0.01" @bind="_gsdMPerPx" />
+        <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
     </label>
     <label title="Side of one map sector on the ground">
         Sector size (m)
-        <input type="number" step="any" min="1" @bind="_gridSizeM" />
+        <input type="number" step="any" min="1" max="100000" @bind="_gridSizeM" placeholder="default" />
     </label>
     <button class="btn-primary" disabled="@(!CanGenerate || _busy)" @onclick="GenerateAsync">
         @(_busy ? "Calculating…" : "Generate Tactical Map")
@@ -84,10 +84,11 @@
     private string? _error;
     private string? _serviceUnavailable;
 
-    // Replaced by the service's own defaults once /config answers.
-    private double _confidenceThreshold = 0.35;
-    private double _gsdMPerPx = 0.3;
-    private double _gridSizeM = 50;
+    // Filled with the service's defaults once /config answers. Nullable, so that an emptied field
+    // means "use the default" and not 0; the result shows which values were used.
+    private double? _confidenceThreshold = 0.35;
+    private double? _gsdMPerPx = 0.3;
+    private double? _gridSizeM = 50;
 
     private bool CanGenerate => _imageT0 is not null && _imageT1 is not null;
 
