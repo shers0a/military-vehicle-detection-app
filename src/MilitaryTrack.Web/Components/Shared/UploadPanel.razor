@@ -24,7 +24,7 @@
                 @if (preview.Location is { } location)
                 {
                     <br />
-                    @Position(location)
+                    @Coordinates.Format(location.Latitude, location.Longitude)
                 }
             </p>
             @foreach (var warning in preview.Warnings)
@@ -143,8 +143,4 @@
             IsBusy = false;
         }
     }
-
-    private static string Position(GeoLocation location) => string.Create(
-        System.Globalization.CultureInfo.InvariantCulture,
-        $"{Math.Abs(location.Latitude):F5}° {(location.Latitude < 0 ? "S" : "N")}, {Math.Abs(location.Longitude):F5}° {(location.Longitude < 0 ? "W" : "E")}");
 }

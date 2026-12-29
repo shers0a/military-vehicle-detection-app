@@ -4,6 +4,7 @@ coordinate systems, not from another call to the same library."""
 import base64
 import io
 import warnings
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -12,9 +13,9 @@ import rasterio
 from rasterio.enums import ColorInterp
 from rasterio.errors import NotGeoreferencedWarning
 
-from app import geo
+from app import detection, geo
 
-from conftest import to_png
+from conftest import fake_prediction, to_png
 from scenes import make_scene
 
 # UTM zone 16: easting 500,000 is the meridian 87 W and northing 0 the equator, where a map metre
@@ -171,6 +172,24 @@ def test_tactical_map_takes_the_resolution_from_the_file(client_with_fake_model)
     assert both["location"]["longitude"] == pytest.approx(-87 + 90 / 111_320, abs=1e-6)
     assert only_t1["location"] is None
     assert any("which would make T0 0.3 m/px instead of 0.15" in warning for warning in only_t1["warnings"])
+
+
+def test_moved_vehicles_get_a_position(client_with_fake_model, monkeypatch):
+    data = tiff_bytes(make_scene(), photometric="RGB")
+    seen = [[fake_prediction("Large_Military_Vehicle", 0.9, [90, 190, 110, 210])], []]  # 15 m east, 30 m south
+    found = iter(seen)
+    monkeypatch.setattr(
+        detection, "run_sliced_detection", lambda *args: SimpleNamespace(object_prediction_list=next(found))
+    )
+
+    body = client_with_fake_model.post(
+        "/api/v1/tactical-map", files={"file_t0": ("a.tif", data), "file_t1": ("b.tif", data)}
+    ).json()
+
+    assert body["arrived"] == []
+    assert body["left"][0]["longitude"] == pytest.approx(-87 + 15 / 111_320, abs=1e-7)
+    assert body["left"][0]["latitude"] == pytest.approx(-30 / 0.9996 / 110_574, abs=1e-7)
+    assert body["alignment_method"] == "coordinates_corrected"
 
 
 def test_preview_works_without_a_model_and_shrinks_large_images(client_without_model):

@@ -9,7 +9,7 @@ from sahi.predict import get_sliced_prediction
 
 from .config import Settings
 
-EXCLUDED_FROM_TACTICAL_POINTS = {"Civilian_Vehicle"}
+CIVILIAN_CLASSES = {"Civilian_Vehicle"}
 
 # One model instance is shared by every request, and Ultralytics YOLO models are not
 # thread-safe. Endpoints run in a thread pool, so inferences must take turns.
@@ -38,6 +38,11 @@ class FoundObject:
     def center(self) -> tuple[float, float]:
         x1, y1, x2, y2 = self.bbox
         return (x1 + x2) / 2, (y1 + y2) / 2
+
+    @property
+    def size(self) -> float:
+        x1, y1, x2, y2 = self.bbox
+        return min(x2 - x1, y2 - y1)
 
 
 def load_model(settings: Settings) -> AutoDetectionModel:
@@ -138,8 +143,5 @@ def get_class_counts(objects: list[FoundObject]) -> dict[str, int]:
     return dict(Counter(obj.class_name for obj in objects))
 
 
-def extract_vehicle_points(
-    objects: list[FoundObject], exclude_classes: set[str] = EXCLUDED_FROM_TACTICAL_POINTS
-) -> np.ndarray:
-    points = [obj.center for obj in objects if obj.class_name not in exclude_classes]
-    return np.array(points, dtype=float).reshape(-1, 2)
+def is_military(obj: FoundObject) -> bool:
+    return obj.class_name not in CIVILIAN_CLASSES

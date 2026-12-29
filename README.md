@@ -33,10 +33,11 @@ GeoTIFF, the page also shows where it was taken and uses its resolution. The fiv
 | `Civilian_Vehicle` | cars and civilian trucks |
 
 **Tactical map (change detection).** Upload two images of the same area (T0 and T1). Every
-military vehicle is reduced to its center point and binned into a grid of 50 m × 50 m ground
-sectors. The map shows `count(T1) − count(T0)` per sector: **red** where vehicles arrived,
-**blue** where they left. It also reports vehicle density per hectare at T1. Civilian
-vehicles are excluded so that ordinary traffic doesn't drown out military movement.
+military vehicle at T0 is matched with the one at the same spot at T1. Those without a match have
+left (**blue**) or arrived (**red**). They are counted per 50 m × 50 m ground sector and listed one
+by one, with their coordinates if T0 is a GeoTIFF. The page also reports vehicle density per
+hectare at T1. Civilian vehicles are excluded so that ordinary traffic doesn't drown out military
+movement.
 
 T1 does not have to match T0 pixel for pixel: it is aligned automatically, even if it is
 shifted, rotated or has a different resolution. Two GeoTIFFs are aligned by their coordinates, and
@@ -116,6 +117,11 @@ flowchart LR
   for files in degrees or web-map metres. 16-bit images are stretched to 8 bits, and files in
   degrees are resized to square pixels. Browsers cannot show TIFF, so the service also returns a
   small JPEG preview.
+- **Match vehicles, don't subtract counts.** The same parked truck can score 0.4 on one date and 0.3
+  on the other, which looked like movement when only the confident detections were counted. A
+  vehicle now counts as moved only if the other date has nothing at its spot, not even a detection
+  at 0.1 or of another class. On 198 vehicles in unchanged tiles that were only relit, this cut the
+  false changes from 32 to 20, and removed vehicles were found as often as before.
 - **Concurrency.** Inference is blocking CPU/GPU work, so the endpoints are plain `def`.
   FastAPI runs them in its thread pool, and `/health` stays responsive during a long
   detection. A regression test guards this. Ultralytics models are not thread-safe, so a
@@ -184,11 +190,11 @@ latitude and longitude.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 88 tests
+cd inference_service && python -m pytest     # 95 tests
 dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 
-- **Python:** image scaling, GeoTIFF reading, image alignment, grid and density math, request validation, endpoint behaviour with a fake model
+- **Python:** image scaling, GeoTIFF reading, image alignment, vehicle matching, grid and density math, request validation, endpoint behaviour with a fake model
   (no weights needed), and a regression test proving `/health` answers during a long inference.
 - **.NET:** `InferenceClient` JSON mapping, culture-invariant form fields and error handling,
   using a stub `HttpMessageHandler`.
@@ -214,6 +220,9 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 - **Small validation split.** See the caveat above.
 - **The resolution must be right, and 0.35 m/px or finer.** Coarser images get a warning, because
   most vehicles are missed. One request covers at most about 1.4 km².
+- **Some movement is false.** About one change per ten vehicles was reported on unchanged tiles with
+  different light. The model also misses roughly a quarter of the armoured vehicles in the depot photo
+  above and often gives them the wrong class. More training data is the way to fix both.
 - **Alignment was tested on six real pairs of aerial photos** of two US military yards, one to four
   years apart. With coordinates, all six aligned; on parts of them 150 m wide or more, about 1% of
   the corrections were over 2 m off. Without coordinates, the two pairs that compare autumn with

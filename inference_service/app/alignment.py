@@ -75,10 +75,9 @@ class Alignment:
     def to_t0(self, points_t1: np.ndarray) -> np.ndarray:
         return _transform(points_t1, self.matrix)
 
-    def inside_overlap(self, points: np.ndarray) -> np.ndarray:
-        """Keeps only the points (in T0 pixels) that both images can see."""
-        keep = [cv2.pointPolygonTest(self.overlap.astype(np.float32), (float(x), float(y)), False) >= 0 for x, y in points]
-        return points[np.array(keep, dtype=bool)]
+    def in_overlap(self, x: float, y: float) -> bool:
+        """Whether both images can see this point (in T0 pixels)."""
+        return cv2.pointPolygonTest(self.overlap.astype(np.float32), (float(x), float(y)), False) >= 0
 
 
 def align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:

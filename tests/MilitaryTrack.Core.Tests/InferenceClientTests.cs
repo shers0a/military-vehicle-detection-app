@@ -88,7 +88,7 @@ public class InferenceClientTests
     [Fact]
     public async Task GetTacticalMapAsync_SendsFilesAndSettingsWithTheNamesTheServiceExpects()
     {
-        var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "diff_matrix": [] }""");
+        var (client, handler) = CreateClient(HttpStatusCode.OK, """{ "arrived_matrix": [] }""");
 
         await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png",
             new() { ConfidenceThreshold = 0.45, GsdMPerPx = 0.6, GridSizeM = 25 });
@@ -102,17 +102,24 @@ public class InferenceClientTests
     }
 
     [Fact]
-    public async Task GetTacticalMapAsync_KeepsUncoveredSectorsAsNull()
+    public async Task GetTacticalMapAsync_MapsMovementAndKeepsUncoveredSectorsAsNull()
     {
         var (client, _) = CreateClient(HttpStatusCode.OK, """
-            { "bins_x": 2, "bins_y": 2, "diff_matrix": [[null, null], [0, -2]], "t0_coverage_ratio": 0.5, "alignment_points": 120,
+            { "bins_x": 2, "bins_y": 2, "arrived_matrix": [[null, null], [0, 1]], "left_matrix": [[null, null], [0, 2]],
+              "arrived": [{ "class_name": "Large_Military_Vehicle", "confidence": 0.7, "x": 12.5, "y": 30, "latitude": 33.6, "longitude": -85.9 }],
+              "left": [{ "class_name": "Small_Military_Vehicle", "confidence": 0.5, "x": 1, "y": 2, "latitude": null, "longitude": null }],
+              "t0_coverage_ratio": 0.5, "alignment_points": 120,
               "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9 }
             """);
 
         var result = await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png");
 
-        Assert.Equal([null, null], result.DiffMatrix[0]); // unknown, not "no change"
-        Assert.Equal([0.0, -2.0], result.DiffMatrix[1]);
+        Assert.Equal([null, null], result.ArrivedMatrix[0]); // unknown, not "no change"
+        Assert.Equal([0, 1], result.ArrivedMatrix[1]);
+        Assert.Equal([0, 2], result.LeftMatrix[1]);
+        var arrived = Assert.Single(result.Arrived);
+        Assert.Equal((12.5, 30, 33.6, -85.9), (arrived.X, arrived.Y, arrived.Latitude, arrived.Longitude));
+        Assert.Null(Assert.Single(result.Left).Latitude);
         Assert.Equal(0.5, result.T0CoverageRatio);
         Assert.Equal(120, result.AlignmentPoints);
         Assert.Equal(("coordinates_corrected", 1.9), (result.AlignmentMethod, result.AlignmentCorrectionM));

@@ -111,11 +111,11 @@ def test_too_small_overlap_is_refused():
         align(wide[:, :600].copy(), wide[:, 540:].copy())
 
 
-def test_points_outside_the_shared_area_are_dropped():
+def test_points_outside_the_shared_area_are_recognised():
     aligned = align(SCENE, SCENE[:, 300:].copy())
 
-    assert aligned.inside_overlap(np.array([[450.0, 100.0], [100.0, 100.0]])).tolist() == [[450.0, 100.0]]
-    assert aligned.inside_overlap(np.empty((0, 2))).shape == (0, 2)
+    assert aligned.in_overlap(450, 100)
+    assert not aligned.in_overlap(100, 100)
 
 
 # Coordinates: 600 px at 0.3 m/px, so the scene is 180 x 180 m.

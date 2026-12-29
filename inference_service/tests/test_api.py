@@ -232,7 +232,8 @@ def test_tactical_map_excludes_civilian_vehicles(client_with_fake_model):
     assert response.status_code == 200
     body = response.json()
     assert body["points_t0_count"] == body["points_t1_count"] == 2
-    assert not any(any(row) for row in body["diff_matrix"])
+    assert body["arrived"] == body["left"] == []
+    assert not any(any(row) for row in body["arrived_matrix"] + body["left_matrix"])
     assert body["warnings"] == []
 
 
@@ -251,9 +252,13 @@ def test_tactical_map_refuses_images_of_different_areas(client_with_fake_model):
 
 def test_tactical_map_compares_only_the_shared_area(monkeypatch):
     # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 130), i.e.
-    # T1 (250, 130). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
+    # T1 (250, 130). In one sector, one arrives at T0 (350, 350) and another leaves (380, 310).
+    # One at T0 (50, 50) is out of T1's view.
     vehicle = lambda x, y: fake_prediction("Armored_Fighting_Vehicle", 0.9, [x - 5, y - 5, x + 5, y + 5])
-    found = iter([[vehicle(450, 130), vehicle(50, 50)], [vehicle(250, 130), vehicle(150, 350)]])  # T0, then T1
+    found = iter([
+        [vehicle(450, 130), vehicle(50, 50), vehicle(380, 310)],
+        [vehicle(250, 130), vehicle(150, 350)],
+    ])  # T0, then T1
     monkeypatch.setattr(
         detection,
         "run_sliced_detection",
@@ -269,10 +274,12 @@ def test_tactical_map_compares_only_the_shared_area(monkeypatch):
 
     assert response.status_code == 200
     body = response.json()
-    assert (body["points_t0_count"], body["points_t1_count"]) == (1, 2)
+    assert (body["points_t0_count"], body["points_t1_count"]) == (2, 2)
     expected = [[None] * 6] * 2 + [[0] * 6 for _ in range(4)]
     expected[3][3] = 1
-    assert body["diff_matrix"] == expected
+    assert body["arrived_matrix"] == body["left_matrix"] == expected
+    assert [(v["x"], v["y"]) for v in body["arrived"]] == [pytest.approx((350, 350), abs=1)]
+    assert [(v["x"], v["y"], v["latitude"]) for v in body["left"]] == [(380, 310, None)]
     assert body["t0_coverage_ratio"] == pytest.approx(4 / 6, abs=0.01)
     assert body["total_area_ha"] == pytest.approx(60 * 90 / 10000, rel=0.02)
     assert "1 in T0, 0 in T1" in body["warnings"][0]

@@ -1,0 +1,117 @@
+@* The tactical grid as SVG: blue = vehicles left, red = vehicles arrived, both = a split cell,
+   white = no change, grey = not covered by both images, so the change is unknown. *@
+
+@* Cap on-screen cell size (~90px) so small grids don't render as giant tiles. *@
+<div class="heatmap-container" style="max-width: @(Math.Min(700, BinsX * 90))px">
+    <svg viewBox="0 0 @(BinsX * CellSize) @(BinsY * CellSize)" class="heatmap-svg" preserveAspectRatio="xMidYMid meet">
+        @for (var xi = 0; xi < BinsX; xi++)
+        {
+            var x = xi;
+            for (var yi = 0; yi < BinsY; yi++)
+            {
+                var y = yi;
+                @((MarkupString)CellMarkup(x, y, Arrived[x][y], Left[x][y]))
+            }
+        }
+    </svg>
+    <div class="heatmap-legend">
+        <span class="legend-swatch" style="background:@LeftColor(Max)"></span> Left (−)
+        <span class="legend-swatch" style="background:#ffffff;border:1px solid #ccc"></span> No change
+        <span class="legend-swatch" style="background:@ArrivedColor(Max)"></span> Arrived (+)
+        @if (Arrived.Any(column => column.Contains(null)))
+        {
+            <span class="legend-swatch" style="background:@NotCoveredColor"></span> <span>Not covered</span>
+        }
+    </div>
+</div>
+
+<style>
+    .heatmap-container {
+        max-width: 700px;
+    }
+
+    .heatmap-svg {
+        width: 100%;
+        height: auto;
+        border: 1px solid #d7dbe2;
+    }
+
+    .heatmap-legend {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin-top: 0.5rem;
+        font-size: 0.85rem;
+    }
+
+    .legend-swatch {
+        display: inline-block;
+        width: 1rem;
+        height: 1rem;
+        border-radius: 2px;
+    }
+</style>
+
+@code {
+    private const int CellSize = 40;
+    private const string NotCoveredColor = "#c3c8d0";
+    private static readonly System.Globalization.CultureInfo Ci = System.Globalization.CultureInfo.InvariantCulture;
+
+    [Parameter, EditorRequired]
+    public int?[][] Arrived { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public int?[][] Left { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public int BinsX { get; set; }
+
+    [Parameter, EditorRequired]
+    public int BinsY { get; set; }
+
+    // Computed once per result: every cell needs it, and there can be 10,000 of them.
+    private int Max { get; set; } = 1;
+
+    protected override void OnParametersSet() =>
+        Max = System.Math.Max(1, Arrived.Concat(Left).SelectMany(column => column).Max() ?? 0);
+
+    private string CellMarkup(int x, int y, int? arrived, int? left)
+    {
+        if (arrived is not { } plus || left is not { } minus)
+        {
+            return Part(x, y, 0, CellSize, NotCoveredColor, "", 0);
+        }
+
+        return (plus, minus) switch
+        {
+            (0, 0) => Part(x, y, 0, CellSize, "#ffffff", "0", 0),
+            (_, 0) => Part(x, y, 0, CellSize, ArrivedColor(plus), $"+{plus}", plus),
+            (0, _) => Part(x, y, 0, CellSize, LeftColor(minus), $"−{minus}", minus),
+            _ => Part(x, y, 0, CellSize / 2, LeftColor(minus), $"−{minus}", minus)
+                + Part(x, y, CellSize / 2, CellSize / 2, ArrivedColor(plus), $"+{plus}", plus),
+        };
+    }
+
+    private string Part(int x, int y, int offset, int width, string color, string text, int count)
+    {
+        var left = x * CellSize + offset;
+        var top = y * CellSize;
+        var textColor = count > Max * 0.6 ? "#ffffff" : "#1b2430";
+        return $"""
+            <rect x="{left}" y="{top}" width="{width}" height="{CellSize}" fill="{color}" stroke="#e8eaee" stroke-width="1" />
+            <text x="{(left + width / 2.0).ToString(Ci)}" y="{top + CellSize / 2 + 4}" fill="{textColor}" font-size="{(width < CellSize ? 10 : 12)}" font-family="sans-serif" text-anchor="middle">{text}</text>
+            """;
+    }
+
+    private string ArrivedColor(int count) => Lerp((255, 255, 255), (179, 33, 33), (double)count / Max);
+
+    private string LeftColor(int count) => Lerp((255, 255, 255), (33, 90, 179), (double)count / Max);
+
+    private static string Lerp((int R, int G, int B) from, (int R, int G, int B) to, double t)
+    {
+        var r = (int)(from.R + (to.R - from.R) * t);
+        var g = (int)(from.G + (to.G - from.G) * t);
+        var b = (int)(from.B + (to.B - from.B) * t);
+        return $"#{r:X2}{g:X2}{b:X2}";
+    }
+}

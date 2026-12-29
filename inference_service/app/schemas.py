@@ -57,14 +57,26 @@ class DetectResponse(BaseModel):
     warnings: list[str] = []
 
 
+class MovedVehicle(BaseModel):
+    class_name: str
+    confidence: float
+    x: float = Field(description="Center, in T0 pixels")
+    y: float = Field(description="Center, in T0 pixels")
+    latitude: float | None = Field(None, description="Null if T0 has no coordinates")
+    longitude: float | None = None
+
+
 class TacticalMapResponse(BaseModel):
     image_width: int
     image_height: int
     bins_x: int
     bins_y: int
-    diff_matrix: list[list[float | None]] = Field(
-        description="[x][y] = count(T1) - count(T0) per sector of T0; null where T1 covers less than half of the sector"
+    arrived_matrix: list[list[int | None]] = Field(
+        description="[x][y] = vehicles that arrived, per sector of T0; null where T1 covers less than half of the sector"
     )
+    left_matrix: list[list[int | None]] = Field(description="[x][y] = vehicles that left, like arrived_matrix")
+    arrived: list[MovedVehicle] = Field(description="Seen at T1, with nothing at that spot at T0")
+    left: list[MovedVehicle] = Field(description="Seen at T0, with nothing at that spot at T1")
     t0_coverage_ratio: float = Field(description="Share of T0 that T1 also covers, 0-1")
     alignment_method: str = Field(
         description="features: matching points; coordinates: from the files; "

@@ -3,8 +3,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from .. import alignment, detection, tactical
 from ..config import MAX_GSD_M_PER_PX, MIN_GSD_M_PER_PX, get_settings
-from ..schemas import TacticalMapResponse
-from .uploads import read_image
+from ..schemas import MovedVehicle, TacticalMapResponse
+from .uploads import UploadedImage, read_image
 
 router = APIRouter(tags=["tactical"])
 
@@ -65,17 +65,28 @@ def tactical_map(
     except detection.AreaTooLargeError as e:
         raise HTTPException(status_code=413, detail=str(e))
 
-    def find_vehicles(image, gsd):
-        objects = detection.find_objects(
+    def find_objects(image, gsd):
+        return detection.find_objects(
             image, gsd, model, settings.default_slice_size, settings.default_overlap_ratio, settings
         )
-        return detection.extract_vehicle_points(detection.filter_by_confidence(objects, confidence_threshold))
 
     # Detection runs on the original images; only the vehicle positions are moved onto T0.
-    all_t0 = find_vehicles(image_t0, gsd_m_per_px)
-    all_t1 = aligned.to_t0(find_vehicles(image_t1, gsd_t1))
-    points_t0 = aligned.inside_overlap(all_t0)
-    points_t1 = aligned.inside_overlap(all_t1)
+    vehicles_t0 = tactical.place_on_t0(find_objects(image_t0, gsd_m_per_px))
+    vehicles_t1 = tactical.place_on_t0(find_objects(image_t1, gsd_t1), aligned)
+
+    # Matched before leaving out what only one image can see: at the border of the shared area, the
+    # same vehicle can be just inside on one date and just outside on the other.
+    left, arrived = tactical.match_vehicles(vehicles_t0, vehicles_t1, confidence_threshold)
+    left = [v for v in left if aligned.in_overlap(v.x, v.y)]
+    arrived = [v for v in arrived if aligned.in_overlap(v.x, v.y)]
+
+    def count_military(vehicles):
+        military = [v for v in vehicles if v.is_military and v.confidence >= confidence_threshold]
+        shared = sum(aligned.in_overlap(v.x, v.y) for v in military)
+        return shared, len(military) - shared
+
+    count_t0, ignored_t0 = count_military(vehicles_t0)
+    count_t1, ignored_t1 = count_military(vehicles_t1)
 
     coarse = [
         detection.coarse_image_warning(gsd_m_per_px, settings, "T0"),
@@ -91,36 +102,38 @@ def tactical_map(
     if aligned.method == "coordinates":
         warnings.append(
             "T1 was placed by the coordinates in the files alone, which can be a few metres off: the ground "
-            "in the two images could not be matched more precisely."
+            "in the two images could not be matched more precisely. Parked vehicles may be reported as moved."
         )
-    ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
     if ignored_t0 or ignored_t1:
         warnings.append(
             f"Vehicles outside the area visible in both images were not counted: {ignored_t0} in T0, {ignored_t1} in T1."
         )
 
-    diff_matrix, bins_x, bins_y = tactical.calculate_tactical_heatmap(
-        points_t0, points_t1, img_w, img_h, gsd_m_per_px, grid_size_m
-    )
+    counts_arrived = tactical.count_per_sector(arrived, img_w, img_h, gsd_m_per_px, grid_size_m)
+    counts_left = tactical.count_per_sector(left, img_w, img_h, gsd_m_per_px, grid_size_m)
     covered = tactical.find_covered_sectors(
         aligned.overlap, img_w, img_h, bins_x, bins_y, grid_size_m / gsd_m_per_px
     )
-    total_area_ha, density = tactical.calculate_density(len(points_t1), aligned.overlap_area_px, gsd_m_per_px)
+    # The change in a mostly unseen sector is unknown: null, not 0. A change that was actually
+    # observed is always kept.
+    known = covered | (counts_arrived > 0) | (counts_left > 0)
+    total_area_ha, density = tactical.calculate_density(count_t1, aligned.overlap_area_px, gsd_m_per_px)
 
     return TacticalMapResponse(
         image_width=img_w,
         image_height=img_h,
         bins_x=bins_x,
         bins_y=bins_y,
-        # The change in a mostly unseen sector is unknown: null, not 0. A change that was
-        # actually observed is always kept.
-        diff_matrix=np.where(covered | (diff_matrix != 0), diff_matrix, None).tolist(),
+        arrived_matrix=np.where(known, counts_arrived, None).tolist(),
+        left_matrix=np.where(known, counts_left, None).tolist(),
+        arrived=_describe(arrived, upload_t0),
+        left=_describe(left, upload_t0),
         t0_coverage_ratio=min(aligned.overlap_area_px / (img_w * img_h), 1.0),
         alignment_method=aligned.method,
         alignment_points=aligned.agreeing_points,
         alignment_correction_m=aligned.correction_m,
-        points_t0_count=len(points_t0),
-        points_t1_count=len(points_t1),
+        points_t0_count=count_t0,
+        points_t1_count=count_t1,
         total_area_ha=total_area_ha,
         density_t1_veh_per_ha=density,
         gsd_m_per_px=gsd_m_per_px,
@@ -129,3 +142,12 @@ def tactical_map(
         confidence_threshold_applied=confidence_threshold,
         warnings=warnings,
     )
+
+
+def _describe(vehicles: list[tactical.Vehicle], upload_t0: UploadedImage) -> list[MovedVehicle]:
+    moved = [MovedVehicle(class_name=v.class_name, confidence=v.confidence, x=v.x, y=v.y) for v in vehicles]
+    if upload_t0.geo:
+        positions = upload_t0.geo.to_lon_lat(np.array([(v.x, v.y) for v in vehicles]))
+        for item, (longitude, latitude) in zip(moved, positions):
+            item.longitude, item.latitude = longitude, latitude
+    return moved
