@@ -158,6 +158,23 @@ def test_detect_rejects_damaged_image_whatever_the_decoder_raises(client_with_fa
     assert "damaged" in response.json()["detail"]
 
 
+def test_oversized_image_is_rejected_even_after_sahi_disables_pillows_limit(client_with_fake_model, monkeypatch):
+    # SAHI sets this to None for the whole process the first time it slices an image.
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", None)
+    buffer = io.BytesIO()
+    Image.new("1", (20_000, 20_000)).save(buffer, format="PNG")  # 400 megapixels in under 100 KB
+    huge = buffer.getvalue()
+
+    detect = client_with_fake_model.post("/api/v1/detect", files={"file": ("huge.png", huge)})
+    tactical_map = client_with_fake_model.post(
+        "/api/v1/tactical-map",
+        files={"file_t0": ("t0.png", to_png(make_scene())), "file_t1": ("huge.png", huge)},
+    )
+
+    assert (detect.status_code, tactical_map.status_code) == (413, 413)
+    assert "huge.png" in detect.json()["detail"]
+
+
 def test_detect_filters_by_confidence_and_counts_classes(client_with_fake_model):
     response = client_with_fake_model.post(
         "/api/v1/detect",

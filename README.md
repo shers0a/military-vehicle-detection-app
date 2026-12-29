@@ -115,7 +115,7 @@ flowchart LR
   shift, rotation and scale, the pair is rejected before any inference runs. Detection still
   uses the original images; only the vehicle positions are moved.
 - **Validation at the edge.** Out-of-range parameters are rejected with 422, and non-image or
-  damaged uploads with 400. The .NET client turns FastAPI's validation errors into readable messages
+  damaged uploads with 400, and images over about 179 megapixels with 413. The .NET client turns FastAPI's validation errors into readable messages
   for the UI.
 - **Rendering in the browser.** Boxes and heatmaps are drawn as SVG by Blazor components.
   The API returns only JSON, with no server-side plotting.
@@ -166,7 +166,7 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 48 tests
+cd inference_service && python -m pytest     # 49 tests
 dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
 ```
 
