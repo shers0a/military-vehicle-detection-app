@@ -36,6 +36,11 @@ sectors. The map shows `count(T1) − count(T0)` per sector: **red** where vehic
 **blue** where they left. It also reports vehicle density per hectare at T1. Civilian
 vehicles are excluded so that ordinary traffic doesn't drown out military movement.
 
+T1 does not have to match T0 pixel for pixel: it is aligned automatically, even if it is
+shifted, rotated or has a different resolution (up to 2×). Only the ground visible in both
+images is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
+show the same area are refused.
+
 ![Tactical map: departures (blue) and arrivals (red) per 50 m sector](docs/images/tactical-map.png)
 
 > **About this demo pair.** The dataset has no multi-temporal pairs, so **T1 above is a
@@ -104,8 +109,12 @@ flowchart LR
   single lock serializes access to the shared model.
 - **Weights as a volume, not in the image.** The image contains code only, so a new model
   needs no rebuild and weights never end up in a registry.
-- **Validation at the edge.** Out-of-range parameters are rejected with 422, and non-image
-  uploads with 400. The .NET client turns FastAPI's validation errors into readable messages
+- **Align, or refuse.** Pixels and bytes always differ between two dates, so T1 is placed on
+  T0 with SIFT feature matching and RANSAC. If fewer than 15 matching points agree on one
+  shift, rotation and scale, the pair is rejected before any inference runs. Detection still
+  uses the original images; only the vehicle positions are moved.
+- **Validation at the edge.** Out-of-range parameters are rejected with 422, and non-image or
+  damaged uploads with 400. The .NET client turns FastAPI's validation errors into readable messages
   for the UI.
 - **Rendering in the browser.** Boxes and heatmaps are drawn as SVG by Blazor components.
   The API returns only JSON, with no server-side plotting.
@@ -151,16 +160,16 @@ The service looks for weights in `models/best.pt`, or wherever `MODEL_PATH` poin
 | `GET` | `/api/v1/health` | Liveness and model status (`ok` / `degraded`) |
 | `GET` | `/api/v1/config` | Class list and default parameters |
 | `POST` | `/api/v1/detect` | `file` + optional `confidence_threshold` [0–1], `slice_size` [64–4096], `overlap_ratio` [0–0.9] |
-| `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px`, `grid_size_m` |
+| `POST` | `/api/v1/tactical-map` | `file_t0`, `file_t1` + optional `confidence_threshold`, `gsd_m_per_px` (resolution of T0), `grid_size_m` (at most 10,000 sectors) |
 
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 24 tests
-dotnet test MilitaryTrack.slnx               # 5 tests (from the repo root)
+cd inference_service && python -m pytest     # 43 tests
+dotnet test MilitaryTrack.slnx               # 7 tests (from the repo root)
 ```
 
-- **Python:** grid and density math, request validation, endpoint behaviour with a fake model
+- **Python:** image alignment, grid and density math, request validation, endpoint behaviour with a fake model
   (no weights needed), and a regression test proving `/health` answers during a long inference.
 - **.NET:** `InferenceClient` JSON mapping, culture-invariant form fields and error handling,
   using a stub `HttpMessageHandler`.
@@ -170,7 +179,7 @@ dotnet test MilitaryTrack.slnx               # 5 tests (from the repo root)
 ## Repository layout
 
 ```
-inference_service/       FastAPI service: app/ (routers, detection, tactical math), tests/, Dockerfile
+inference_service/       FastAPI service: app/ (routers, detection, alignment, tactical math), tests/, Dockerfile
 src/MilitaryTrack.Core/  .NET class library: InferenceClient + DTOs
 src/MilitaryTrack.Web/   Blazor Server UI, Dockerfile
 tests/                   .NET tests (xUnit)
@@ -184,8 +193,11 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 ## Limitations & roadmap
 
 - **Small validation split.** See the caveat above.
-- **Pixel grid, not geographic coordinates.** The tactical map assumes T0 and T1 are
-  co-registered and share the same resolution. Georeferenced input (GeoTIFF) and a map view
+- **Alignment is tested on simulated date changes only** (light, noise, resolution, replaced
+  content), because the dataset has no real before/after pairs. Snow, another season or a very
+  different camera angle may cause a valid pair to be refused.
+- **Pixel grid, not geographic coordinates.** The resolution of T0 is entered by hand and the
+  map has no real-world position. Georeferenced input (GeoTIFF) and a map view
   are natural next steps.
 - **Synchronous CPU inference** is fine for single tiles. Large mosaics would need a GPU,
   batching and a background job queue.
