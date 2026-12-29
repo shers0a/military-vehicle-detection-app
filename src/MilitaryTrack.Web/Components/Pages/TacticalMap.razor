@@ -64,6 +64,14 @@
     </div>
 
     <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx.ToString("0.###")) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
+    <p class="hint">
+        @(_result.AlignmentMethod switch
+        {
+            "coordinates_corrected" => $"T1 was placed by the coordinates in the files, then moved {_result.AlignmentCorrectionM:0.#} m to match the ground.",
+            "coordinates" => "T1 was placed by the coordinates in the files.",
+            _ => $"T1 was placed by matching {_result.AlignmentPoints} points in the two images.",
+        })
+    </p>
     <DivergingHeatmap Matrix="_result.DiffMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
     <p class="hint">Movement Heatmap — Red = Arrival, Blue = Departure</p>
 }

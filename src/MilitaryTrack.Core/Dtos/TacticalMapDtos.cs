@@ -32,7 +32,16 @@ public sealed class TacticalMapResult
     [JsonPropertyName("t0_coverage_ratio")]
     public double T0CoverageRatio { get; set; }
 
-    /// <summary>Matching points that agree on how T1 lies over T0; more means a safer alignment.</summary>
+    /// <summary>"features", "coordinates" (from the files) or "coordinates_corrected".</summary>
+    [JsonPropertyName("alignment_method")]
+    public string AlignmentMethod { get; set; } = "";
+
+    /// <summary>How far the coordinates of T1 were moved, in metres.</summary>
+    [JsonPropertyName("alignment_correction_m")]
+    public double AlignmentCorrectionM { get; set; }
+
+    /// <summary>Matching points that agree on how T1 lies over T0; more means a safer alignment.
+    /// Only for the "features" method.</summary>
     [JsonPropertyName("alignment_points")]
     public int AlignmentPoints { get; set; }
 

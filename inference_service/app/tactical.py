@@ -1,7 +1,8 @@
 import math
 
-import cv2
 import numpy as np
+
+from .geometry import clip_to_rectangle, polygon_area
 
 
 # Every sector becomes a cell that the browser has to draw.
@@ -51,15 +52,13 @@ def find_covered_sectors(
     """True for every sector where T1 sees at least half of the ground that T0 sees. Below that,
     "no change" would be a claim about ground that was mostly not compared. `overlap` is a convex
     polygon in T0 pixels."""
-    overlap = overlap.astype(np.float32)
     covered = np.zeros((bins_x, bins_y), dtype=bool)
     for x in range(bins_x):
         for y in range(bins_y):
             # Edge sectors can extend past the image; only the part inside T0 matters.
             left, top = x * sector_px, y * sector_px
             right, bottom = min(left + sector_px, img_w), min(top + sector_px, img_h)
-            sector = np.array([[left, top], [right, top], [right, bottom], [left, bottom]], dtype=np.float32)
-            shared_area, _ = cv2.intersectConvexConvex(sector, overlap)
+            shared_area = polygon_area(clip_to_rectangle(overlap, left, top, right, bottom))
             # The tolerance absorbs sub-pixel alignment error.
             covered[x, y] = shared_area >= 0.49 * (right - left) * (bottom - top)
     return covered

@@ -51,7 +51,10 @@ def tactical_map(
 
     # Before detection: refusing unrelated images takes a fraction of a second, inference does not.
     try:
-        aligned = alignment.align(image_t0, image_t1)
+        if upload_t0.geo and upload_t1.geo:
+            aligned = alignment.align_by_coordinates(image_t0, upload_t0.geo, image_t1, upload_t1.geo)
+        else:
+            aligned = alignment.align(image_t0, image_t1)
     except alignment.AlignmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
@@ -85,6 +88,11 @@ def tactical_map(
             f"The T1 file says {upload_t1.geo.gsd_m_per_px:.3g} m/px, which would make T0 "
             f"{upload_t1.geo.gsd_m_per_px / aligned.scale:.3g} m/px instead of {gsd_m_per_px:g}. Check the resolution."
         )
+    if aligned.method == "coordinates":
+        warnings.append(
+            "T1 was placed by the coordinates in the files alone, which can be a few metres off: the ground "
+            "in the two images could not be matched more precisely."
+        )
     ignored_t0, ignored_t1 = len(all_t0) - len(points_t0), len(all_t1) - len(points_t1)
     if ignored_t0 or ignored_t1:
         warnings.append(
@@ -108,7 +116,9 @@ def tactical_map(
         # actually observed is always kept.
         diff_matrix=np.where(covered | (diff_matrix != 0), diff_matrix, None).tolist(),
         t0_coverage_ratio=min(aligned.overlap_area_px / (img_w * img_h), 1.0),
+        alignment_method=aligned.method,
         alignment_points=aligned.agreeing_points,
+        alignment_correction_m=aligned.correction_m,
         points_t0_count=len(points_t0),
         points_t1_count=len(points_t1),
         total_area_ha=total_area_ha,

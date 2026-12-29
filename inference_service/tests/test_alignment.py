@@ -5,9 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import pytest
+import rasterio.warp
 
 from app import alignment
-from app.alignment import AlignmentError, align
+from app.alignment import AlignmentError, align, align_by_coordinates
+from app.geo import GeoReference
 
 from scenes import make_scene, relight
 
@@ -114,3 +116,71 @@ def test_points_outside_the_shared_area_are_dropped():
 
     assert aligned.inside_overlap(np.array([[450.0, 100.0], [100.0, 100.0]])).tolist() == [[450.0, 100.0]]
     assert aligned.inside_overlap(np.empty((0, 2))).shape == (0, 2)
+
+
+# Coordinates: 600 px at 0.3 m/px, so the scene is 180 x 180 m.
+def georeference(x_px=0.0, y_px=0.0, gsd=0.3, crs="EPSG:26916"):
+    """For an image whose top left corner is at this pixel of SCENE."""
+    transform = rasterio.Affine(gsd, 0, 600_000 + x_px * 0.3, 0, -gsd, 3_700_000 - y_px * 0.3)
+    return GeoReference(rasterio.crs.CRS.from_string(crs), transform, gsd)
+
+
+def test_wrong_coordinates_are_corrected_by_the_ground():
+    # T1 really starts at (30, 20), but its file is 3 m west and 2.4 m north of that.
+    aligned = align_by_coordinates(SCENE, georeference(), relight(SCENE[20:, 30:]), georeference(30 - 10, 20 - 8))
+
+    assert aligned.method == "coordinates_corrected"
+    assert aligned.correction_m == pytest.approx(np.hypot(3, 2.4), abs=0.4)
+    assert_maps(aligned, (0, 0), (30, 20))
+    assert aligned.overlap_area_px == pytest.approx(570 * 580, rel=0.01)
+
+
+def test_ground_that_does_not_match_leaves_the_coordinates_as_they_are():
+    # Also what happens if everything was rebuilt, or one file has the coordinates of another place.
+    aligned = align_by_coordinates(SCENE, georeference(), make_scene(seed=99), georeference(50, 0))
+
+    assert (aligned.method, aligned.correction_m) == ("coordinates", 0)
+    assert_maps(aligned, (0, 0), (50, 0), tolerance=0.01)
+
+
+def test_rows_of_identical_vehicles_do_not_cause_a_false_correction():
+    yard = np.full((600, 600, 3), 180, dtype=np.uint8)
+    for x in range(20, 580, 12):
+        for y in range(20, 560, 40):
+            yard[y : y + 22, x : x + 8] = 60
+
+    aligned = align_by_coordinates(yard, georeference(), yard, georeference(4, 0))
+
+    assert aligned.method == "coordinates"
+
+
+def test_files_with_different_resolution_and_map_projection():
+    # The same ground stored in UTM zone 17, whose grid is rotated by about 3 degrees here.
+    t0 = georeference()
+    corners = np.array([[0.0, 0.0], [600, 0], [0, 600]])
+    t1_size = 300
+    lon, lat = t0.to_lon_lat(corners).T
+    xs, ys = rasterio.warp.transform("EPSG:4326", "EPSG:26917", lon, lat)
+    transform = rasterio.Affine(
+        (xs[1] - xs[0]) / t1_size, (xs[2] - xs[0]) / t1_size, xs[0],
+        (ys[1] - ys[0]) / t1_size, (ys[2] - ys[0]) / t1_size, ys[0],
+    )  # fmt: skip
+    t1 = GeoReference(rasterio.crs.CRS.from_epsg(26917), transform, 0.6)
+
+    aligned = align_by_coordinates(SCENE, t0, cv2.resize(SCENE, (300, 300), interpolation=cv2.INTER_AREA), t1)
+
+    assert_maps(aligned, (200, 100), (400, 200), tolerance=2.1)
+    assert aligned.scale == pytest.approx(2, rel=0.001)
+
+
+@pytest.mark.parametrize(
+    "elsewhere",
+    [
+        pytest.param(georeference(x_px=560), id="almost-no-overlap"),
+        pytest.param(georeference(x_px=50_000), id="15-km-away"),
+        pytest.param(georeference(crs="EPSG:32733"), id="another-continent"),
+    ],
+)
+def test_coordinates_of_another_place_are_refused_even_if_the_images_look_the_same(elsewhere):
+    with pytest.raises(AlignmentError, match="too little ground|same place"):
+        align_by_coordinates(SCENE, georeference(), SCENE, elsewhere)

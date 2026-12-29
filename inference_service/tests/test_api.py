@@ -250,10 +250,10 @@ def test_tactical_map_refuses_images_of_different_areas(client_with_fake_model):
 
 
 def test_tactical_map_compares_only_the_shared_area(monkeypatch):
-    # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 100), i.e.
-    # T1 (250, 100). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
+    # T1 is the right part of T0, starting at x = 200. One vehicle stays at T0 (450, 130), i.e.
+    # T1 (250, 130). One arrives at T0 (350, 350). One at T0 (50, 50) is out of T1's view.
     vehicle = lambda x, y: fake_prediction("Armored_Fighting_Vehicle", 0.9, [x - 5, y - 5, x + 5, y + 5])
-    found = iter([[vehicle(450, 100), vehicle(50, 50)], [vehicle(250, 100), vehicle(150, 350)]])  # T0, then T1
+    found = iter([[vehicle(450, 130), vehicle(50, 50)], [vehicle(250, 130), vehicle(150, 350)]])  # T0, then T1
     monkeypatch.setattr(
         detection,
         "run_sliced_detection",

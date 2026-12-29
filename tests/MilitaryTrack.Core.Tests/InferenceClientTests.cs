@@ -105,7 +105,8 @@ public class InferenceClientTests
     public async Task GetTacticalMapAsync_KeepsUncoveredSectorsAsNull()
     {
         var (client, _) = CreateClient(HttpStatusCode.OK, """
-            { "bins_x": 2, "bins_y": 2, "diff_matrix": [[null, null], [0, -2]], "t0_coverage_ratio": 0.5, "alignment_points": 120 }
+            { "bins_x": 2, "bins_y": 2, "diff_matrix": [[null, null], [0, -2]], "t0_coverage_ratio": 0.5, "alignment_points": 120,
+              "alignment_method": "coordinates_corrected", "alignment_correction_m": 1.9 }
             """);
 
         var result = await client.GetTacticalMapAsync(FakeImage(), "t0.png", FakeImage(), "t1.png");
@@ -114,6 +115,7 @@ public class InferenceClientTests
         Assert.Equal([0.0, -2.0], result.DiffMatrix[1]);
         Assert.Equal(0.5, result.T0CoverageRatio);
         Assert.Equal(120, result.AlignmentPoints);
+        Assert.Equal(("coordinates_corrected", 1.9), (result.AlignmentMethod, result.AlignmentCorrectionM));
     }
 
     [Fact]

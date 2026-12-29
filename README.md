@@ -39,7 +39,9 @@ sectors. The map shows `count(T1) − count(T0)` per sector: **red** where vehic
 vehicles are excluded so that ordinary traffic doesn't drown out military movement.
 
 T1 does not have to match T0 pixel for pixel: it is aligned automatically, even if it is
-shifted, rotated or has a different resolution (up to 2×). Only the ground visible in both
+shifted, rotated or has a different resolution. Two GeoTIFFs are aligned by their coordinates, and
+the last few metres are corrected by comparing the ground. Other images are matched by what they
+show, which needs dates that look alike and a resolution within 2×. Only the ground visible in both
 images is compared, sectors that T1 mostly misses are drawn in grey, and images that do not
 show the same area are refused.
 
@@ -120,10 +122,12 @@ flowchart LR
   single lock serializes access to the shared model.
 - **Weights as a volume, not in the image.** The image contains code only, so a new model
   needs no rebuild and weights never end up in a registry.
-- **Align, or refuse.** Pixels and bytes always differ between two dates, so T1 is placed on
-  T0 with SIFT feature matching and RANSAC. If fewer than 15 matching points agree on one
-  shift, rotation and scale, the pair is rejected before any inference runs. Detection still
-  uses the original images; only the vehicle positions are moved.
+- **Align, or refuse.** Pixels and bytes always differ between two dates. With coordinates, T1 is
+  placed by them, and edges in many small areas then vote on a correction of up to 12 m. If no
+  correction clearly wins, the coordinates are used as they are, with a warning. Without
+  coordinates, SIFT feature matching and RANSAC place T1, and the pair is rejected if fewer than
+  15 points agree on one shift, rotation and scale. Detection still uses the original images;
+  only the vehicle positions are moved.
 - **Validation at the edge.** Out-of-range parameters are rejected with 422, unsupported or damaged
   uploads with 400, and images that are too large with 413. Only JPEG, PNG, TIFF, WebP and BMP are
   opened. The .NET client turns FastAPI's validation errors into readable messages for the UI.
@@ -180,7 +184,7 @@ latitude and longitude.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 72 tests
+cd inference_service && python -m pytest     # 88 tests
 dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 
@@ -210,9 +214,10 @@ legacy/streamlit_app/    Original Streamlit prototype, kept for reference
 - **Small validation split.** See the caveat above.
 - **The resolution must be right, and 0.35 m/px or finer.** Coarser images get a warning, because
   most vehicles are missed. One request covers at most about 1.4 km².
-- **Alignment is tested on simulated date changes only** (light, noise, resolution, replaced
-  content), because the dataset has no real before/after pairs. Snow, another season or a very
-  different camera angle may cause a valid pair to be refused.
+- **Alignment was tested on six real pairs of aerial photos** of two US military yards, one to four
+  years apart. With coordinates, all six aligned; on parts of them 150 m wide or more, about 1% of
+  the corrections were over 2 m off. Without coordinates, the two pairs that compare autumn with
+  summer were refused, and small areas often are too. Snow and steep camera angles were not tested.
 - **No map view yet.** GeoTIFF files give real positions, but the results are not drawn on a map.
   For other formats, the resolution is entered by hand and the position is unknown.
 - **Synchronous CPU inference** is fine for single tiles. Large mosaics would need a GPU,

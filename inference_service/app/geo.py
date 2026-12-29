@@ -42,6 +42,16 @@ class GeoReference:
         """Pixels (N, 2) to longitude and latitude (N, 2)."""
         return _to_lon_lat(self.crs, self.transform, points)
 
+    def to_pixels_of(self, other: "GeoReference", points: np.ndarray) -> np.ndarray:
+        """Pixels (N, 2) of this image to the pixels of another image that show the same ground."""
+        xs, ys = _to_map(self.transform, points)
+        if self.crs != other.crs:
+            xs, ys = transform_coordinates(self.crs, other.crs, xs, ys)
+        result = np.column_stack(_to_map(~other.transform, np.column_stack([xs, ys])))
+        if not np.isfinite(result).all():
+            raise ValueError("the two coordinate systems do not cover the same ground")
+        return result
+
 
 @dataclass(frozen=True)
 class TiffImage:
@@ -159,10 +169,13 @@ def _to_lon_lat(crs, transform, points: np.ndarray) -> np.ndarray:
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     if len(points) == 0:
         return points
-    x, y, t = points[:, 0], points[:, 1], transform
-    xs, ys = t.a * x + t.b * y + t.c, t.d * x + t.e * y + t.f
-    lon, lat = transform_coordinates(crs, WGS84, xs, ys)
+    lon, lat = transform_coordinates(crs, WGS84, *_to_map(transform, points))
     result = np.column_stack([lon, lat])
     if not np.isfinite(result).all() or np.abs(result[:, 1]).max() > 90:
         raise ValueError("coordinates outside the Earth")
     return result
+
+
+def _to_map(transform, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x, y, t = points[:, 0], points[:, 1], transform
+    return t.a * x + t.b * y + t.c, t.d * x + t.e * y + t.f

@@ -66,7 +66,12 @@ class TacticalMapResponse(BaseModel):
         description="[x][y] = count(T1) - count(T0) per sector of T0; null where T1 covers less than half of the sector"
     )
     t0_coverage_ratio: float = Field(description="Share of T0 that T1 also covers, 0-1")
-    alignment_points: int = Field(description="Matching points that agree on how T1 lies over T0")
+    alignment_method: str = Field(
+        description="features: matching points; coordinates: from the files; "
+        "coordinates_corrected: from the files, then corrected by comparing the ground"
+    )
+    alignment_points: int = Field(description="Matching points that agree on how T1 lies over T0 (features only)")
+    alignment_correction_m: float = Field(description="How far the coordinates of T1 were moved")
     points_t0_count: int
     points_t1_count: int
     total_area_ha: float
