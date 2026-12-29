@@ -24,7 +24,14 @@
     </label>
     <label title="Ground size of one T0 pixel. The resolution of T1 is measured automatically.">
         T0 resolution (m/px)
-        <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
+        @if (_imageT0?.GsdMPerPx is { } fileGsd)
+        {
+            <input type="text" value="@fileGsd.ToString("0.###")" disabled title="Taken from the file" />
+        }
+        else
+        {
+            <input type="number" step="any" min="0.01" max="100" @bind="_gsdMPerPx" placeholder="default" />
+        }
     </label>
     <label title="Side of one map sector on the ground">
         Sector size (m)
@@ -56,7 +63,7 @@
         <div class="metric"><div class="metric-value">@($"{_result.T0CoverageRatio:P0}")</div><div class="metric-label">of T0 Covered by T1</div></div>
     </div>
 
-    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
+    <p>Tactical Grid Resolution: @(_result.BinsX)x@(_result.BinsY) sectors of @(_result.GridSizeM) m, at @(_result.GsdMPerPx.ToString("0.###")) m/px and confidence ≥ @(_result.ConfidenceThresholdApplied)</p>
     <DivergingHeatmap Matrix="_result.DiffMatrix" BinsX="_result.BinsX" BinsY="_result.BinsY" />
     <p class="hint">Movement Heatmap — Red = Arrival, Blue = Departure</p>
 }
@@ -132,7 +139,7 @@
             _result = await InferenceClient.GetTacticalMapAsync(streamT0, _imageT0.FileName, streamT1, _imageT1.FileName, new TacticalMapOptions
             {
                 ConfidenceThreshold = _confidenceThreshold,
-                GsdMPerPx = _gsdMPerPx,
+                GsdMPerPx = _imageT0.GsdMPerPx is null ? _gsdMPerPx : null, // the service reads it from the file
                 GridSizeM = _gridSizeM,
             });
         }

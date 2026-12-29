@@ -21,7 +21,8 @@ script, then rebuilt as a two-service application.
 ## Features
 
 **Object detection.** Upload an image and get bounding boxes, a per-class count and a
-confidence threshold you can tune per request. The five classes are:
+confidence threshold you can tune per request. JPEG, PNG and GeoTIFF files are accepted; for a
+GeoTIFF, the page also shows where it was taken and uses its resolution. The five classes are:
 
 | Class | Example |
 |---|---|

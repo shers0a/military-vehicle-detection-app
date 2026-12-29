@@ -11,7 +11,7 @@
     <p class="banner banner-error">Inference service unavailable: @ServiceUnavailable</p>
 }
 
-<UploadPanel Label="Upload an image (.jpg, .png):" ImageChanged="OnImageChanged" />
+<UploadPanel Label="Upload an image (.jpg, .png, .tif):" ImageChanged="OnImageChanged" />
 
 <div class="controls">
     <label>
@@ -20,7 +20,14 @@
     </label>
     <label title="Ground size of one pixel. The image is scaled to the resolution the model was trained at.">
         Resolution (m/px)
-        <input type="number" step="any" min="0.01" max="100" @bind="GsdMPerPx" placeholder="default" style="width: 5rem" />
+        @if (_image?.GsdMPerPx is { } fileGsd)
+        {
+            <input type="text" value="@fileGsd.ToString("0.###")" disabled title="Taken from the file" style="width: 5rem" />
+        }
+        else
+        {
+            <input type="number" step="any" min="0.01" max="100" @bind="GsdMPerPx" placeholder="default" style="width: 5rem" />
+        }
     </label>
     <button class="btn-primary" disabled="@(_image is null || _busy)" @onclick="DetectAsync">
         @(_busy ? "Analyzing…" : "Detect Objects")
@@ -44,7 +51,7 @@
 
     @if (_result.TotalObjects > 0)
     {
-        <p class="banner banner-success">Detection complete! Total objects: @_result.TotalObjects (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx m/px)</p>
+        <p class="banner banner-success">Detection complete! Total objects: @_result.TotalObjects (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx.ToString("0.###") m/px)</p>
         <table class="counts-table">
             <thead><tr><th>Class</th><th>Count</th></tr></thead>
             <tbody>
@@ -57,7 +64,7 @@
     }
     else
     {
-        <p class="banner banner-warning">No objects detected (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx m/px).</p>
+        <p class="banner banner-warning">No objects detected (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx.ToString("0.###") m/px).</p>
     }
 }
 
@@ -120,7 +127,7 @@
             _result = await InferenceClient.DetectAsync(stream, _image.FileName, new DetectionOptions
             {
                 ConfidenceThreshold = ConfidenceThreshold,
-                GsdMPerPx = GsdMPerPx,
+                GsdMPerPx = _image.GsdMPerPx is null ? GsdMPerPx : null, // the service reads it from the file
             });
         }
         catch (InferenceServiceException ex)
