@@ -4,11 +4,9 @@
 
 <section class="save-panel">
     <h3>Save to map</h3>
-    @if (!HasPosition)
+    @if (WhyNot is not null)
     {
-        <p class="save-note">
-            @(PhotoNames.Count > 1 ? "T0 has" : "This image has") no coordinates, so this result cannot be placed on the world map. Use a GeoTIFF@(PhotoNames.Count > 1 ? " for T0" : "").
-        </p>
+        <p class="save-note">@WhyNot</p>
     }
     else if (_saved)
     {
@@ -57,8 +55,9 @@
     [Parameter, EditorRequired]
     public IReadOnlyList<string> PhotoNames { get; set; } = [];
 
+    /// <summary>Why this result cannot be saved, or null if it can.</summary>
     [Parameter, EditorRequired]
-    public bool HasPosition { get; set; }
+    public string? WhyNot { get; set; }
 
     /// <summary>Makes the analysis from the photos and the name. May throw <see cref="CannotSaveException"/>.</summary>
     [Parameter, EditorRequired]

@@ -67,7 +67,7 @@
         <p class="banner banner-warning">No objects detected (confidence ≥ @_result.ConfidenceThresholdApplied, @_result.GsdMPerPx.ToString("0.###") m/px).</p>
     }
 
-    <SavePanel @key="_result" PhotoNames="[_image.FileName]" HasPosition="_result.MapCells is not null"
+    <SavePanel @key="_result" PhotoNames="[_image.FileName]" WhyNot="@NewAnalysis.WhyNot(_result)"
                Create="(photos, name) => NewAnalysis.FromDetection(_result, photos[0], name)" />
 }
 

@@ -287,4 +287,29 @@ public sealed class WorldMapServiceTests : IDisposable
     public async Task TomorrowIsNotTheDateOfAPhoto() =>
         await Assert.ThrowsAsync<CannotSaveException>(() => _map.SaveAsync(NewAnalysis.FromDetection(
             new DetectionResult { MapCells = [Cell(X, Y, 1)], Location = Somewhere }, new Photo("a.tif", Today.AddDays(1)))));
+
+    [Fact]
+    public void APhotoWithoutUsableGroundCannotBeSaved() =>
+        Assert.Contains("no ground", Assert.Throws<CannotSaveException>(() => NewAnalysis.FromDetection(
+            new DetectionResult { MapCells = [], Location = Somewhere }, new Photo("pole.tif", new DateOnly(2022, 5, 6)))).Message);
+
+    [Theory]
+    [InlineData(0.35, 0.35, null)]
+    [InlineData(0.6, 0.3, "T0 is too coarse")]
+    [InlineData(0.3, 0.6, "T1 is too coarse")]
+    public void TooCoarsePhotosCannotBeSaved(double gsd0, double gsd1, string? problem)
+    {
+        var comparison = new TacticalMapResult { MapCellsT0 = [Cell(X, Y, 1)], MapCellsT1 = [Cell(X, Y, 1)], Location = Somewhere, GsdMPerPx = gsd0, GsdT1MPerPx = gsd1 };
+        var detection = new DetectionResult { MapCells = [Cell(X, Y, 1)], Location = Somewhere, GsdMPerPx = Math.Max(gsd0, gsd1) };
+        var photo = new Photo("a.tif", new DateOnly(2025, 6, 1));
+        if (problem is null)
+        {
+            Assert.Null(NewAnalysis.WhyNot(comparison));
+            Assert.Null(NewAnalysis.WhyNot(detection));
+            return;
+        }
+
+        Assert.StartsWith(problem, Assert.Throws<CannotSaveException>(() => NewAnalysis.FromComparison(comparison, photo, photo)).Message);
+        Assert.Contains("0.6 m/px", Assert.Throws<CannotSaveException>(() => NewAnalysis.FromDetection(detection, photo)).Message);
+    }
 }
