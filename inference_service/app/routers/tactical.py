@@ -66,11 +66,9 @@ def tactical_map(
             )
         else:
             aligned = alignment.align(image_t0, image_t1)
+        aligned = aligned.without_missing_data(image_t0, upload_t0.valid, image_t1, upload_t1.valid)
     except alignment.AlignmentError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    aligned = aligned.without_missing_data(image_t0, upload_t0.valid, image_t1, upload_t1.valid)
-    if aligned.overlap_area_px == 0:
-        raise HTTPException(status_code=422, detail="T0 and T1 have no ground in common that both have data for.")
 
     gsd_t1 = gsd_m_per_px * aligned.scale
     check_size(image_t1, gsd_t1)

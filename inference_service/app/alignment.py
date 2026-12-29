@@ -88,13 +88,20 @@ class Alignment:
     def without_missing_data(
         self, image_t0: np.ndarray, valid_t0: np.ndarray | None, image_t1: np.ndarray, valid_t1: np.ndarray | None
     ) -> "Alignment":
-        """Clipped scenes have empty parts. Nothing can be said about vehicles there."""
+        """Clipped scenes have empty parts. Nothing can be said about vehicles there. Raises
+        AlignmentError if too little of the rest is shared."""
         if valid_t0 is None and valid_t1 is None:
             return self
         seen_t1 = np.ones(image_t1.shape[:2], np.uint8) if valid_t1 is None else valid_t1.astype(np.uint8)
         h, w = image_t0.shape[:2]
         shared = cv2.warpAffine(seen_t1, self.matrix, (w, h), flags=cv2.INTER_NEAREST) > 0
-        return replace(self, shared=shared if valid_t0 is None else shared & valid_t0)
+        area_t0 = h * w
+        if valid_t0 is not None:
+            shared &= valid_t0
+            area_t0 = np.count_nonzero(valid_t0)
+        aligned = replace(self, shared=shared)
+        _check_overlap(aligned, area_t0, np.count_nonzero(seen_t1))
+        return aligned
 
 
 def align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
@@ -129,7 +136,7 @@ def _align(image_t0: np.ndarray, image_t1: np.ndarray) -> Alignment:
 
     aligned = Alignment(matrix, _find_overlap(image_t0, image_t1, matrix), agreeing)
     _check_scale(aligned.scale)
-    _check_overlap(aligned, image_t0, image_t1)
+    _check_overlap(aligned, _area(image_t0), _area(image_t1))
     return aligned
 
 
@@ -162,7 +169,7 @@ def align_by_coordinates(
 
     aligned = Alignment(matrix, _find_overlap(image_t0, image_t1, matrix), 0, method="coordinates")
     _check_scale(aligned.scale)
-    _check_overlap(aligned, image_t0, image_t1)
+    _check_overlap(aligned, _area(image_t0), _area(image_t1))
 
     with _alignment_lock:
         shift_m = _measure_shift(
@@ -249,10 +256,10 @@ def _find_overlap(image_t0, image_t1, matrix) -> np.ndarray:
     return clip_to_rectangle(_transform(_corners(image_t1), matrix), 0, 0, w, h)
 
 
-def _check_overlap(aligned: Alignment, image_t0, image_t1):
-    area_t1 = image_t1.shape[0] * image_t1.shape[1] * abs(np.linalg.det(aligned.matrix[:, :2]))
-    smaller_area = min(image_t0.shape[0] * image_t0.shape[1], area_t1)
-    shared = aligned.overlap_area_px / smaller_area
+def _check_overlap(aligned: Alignment, area_t0: float, area_t1: float):
+    """Each area in the pixels of its own image."""
+    smaller_area = min(area_t0, area_t1 * abs(np.linalg.det(aligned.matrix[:, :2])))
+    shared = aligned.overlap_area_px / smaller_area if smaller_area else 0
     if shared < MIN_OVERLAP_RATIO:
         raise AlignmentError(
             f"T0 and T1 share too little ground: {shared:.0%} of the smaller image "
@@ -309,6 +316,10 @@ def _best_matches(query, train) -> dict[int, int]:
         for row in np.flatnonzero(distance < MATCH_RATIO**2 * second_distance):
             matches[start + int(row)] = int(best[row])
     return matches
+
+
+def _area(image: np.ndarray) -> int:
+    return image.shape[0] * image.shape[1]
 
 
 def _corners(image: np.ndarray) -> np.ndarray:

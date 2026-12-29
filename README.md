@@ -190,7 +190,7 @@ latitude and longitude.
 ## Tests & CI
 
 ```bash
-cd inference_service && python -m pytest     # 109 tests
+cd inference_service && python -m pytest     # 112 tests
 dotnet test MilitaryTrack.slnx               # 9 tests (from the repo root)
 ```
 

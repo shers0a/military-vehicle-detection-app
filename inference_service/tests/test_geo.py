@@ -270,6 +270,41 @@ def test_nothing_is_claimed_about_ground_without_data(client_with_fake_model, mo
     assert (body["points_t0_count"], body["points_t1_count"]) == (1, 1)
 
 
+def test_black_pixels_in_the_shade_are_not_missing_data(client_with_fake_model):
+    # nodata=0 also marks these. They must not stop the correction of a 3 m error in T1's coordinates.
+    scene, speckled = make_scene(), make_scene()
+    rng = np.random.default_rng(0)
+    for x, y in rng.integers(0, 590, (60, 2)):
+        speckled[y : y + 5, x : x + 5] = 0
+    moved = rasterio.Affine(0.3, 0, 500_003, 0, -0.3, 0)
+
+    data = tiff_bytes(speckled, transform=moved, photometric="RGB", nodata=0)
+    body = client_with_fake_model.post(
+        "/api/v1/tactical-map",
+        files={"file_t0": ("a.tif", tiff_bytes(scene, photometric="RGB")), "file_t1": ("b.tif", data)},
+    ).json()
+
+    assert read(data).valid is None or read(data).valid.all()
+    assert body["alignment_method"] == "coordinates_corrected"
+    assert body["alignment_correction_m"] == pytest.approx(3, abs=0.4)
+
+
+@pytest.mark.parametrize("t1_empty_px", [600, 270])
+def test_too_little_shared_data_is_refused(client_with_fake_model, t1_empty_px):
+    # T0 has data only on the left 55%, T1 nowhere or only on the right 55%: they share 10% of the image.
+    t0, t1 = make_scene(), make_scene()
+    t0[:, 330:] = 0
+    t1[:, :t1_empty_px] = 0
+    files = {
+        "file_t0": ("a.tif", tiff_bytes(t0, photometric="RGB", nodata=0)),
+        "file_t1": ("b.tif", tiff_bytes(t1, photometric="RGB", nodata=0)),
+    }
+
+    response = client_with_fake_model.post("/api/v1/tactical-map", files=files)
+
+    assert (response.status_code, "too little ground" in response.json()["detail"]) == (422, True)
+
+
 def test_uncorrected_coordinates_come_with_a_warning(client_with_fake_model):
     files = {
         "file_t0": ("a.tif", tiff_bytes(make_scene(), photometric="RGB")),

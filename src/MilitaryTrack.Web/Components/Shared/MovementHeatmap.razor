@@ -40,12 +40,14 @@
         display: flex;
         align-items: center;
         gap: 0.4rem;
+        white-space: nowrap; /* a grid of one or two sectors is narrower than its legend */
         margin-top: 0.5rem;
         font-size: 0.85rem;
     }
 
     .legend-swatch {
         display: inline-block;
+        flex-shrink: 0;
         width: 1rem;
         height: 1rem;
         border-radius: 2px;

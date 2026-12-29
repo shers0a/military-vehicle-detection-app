@@ -24,6 +24,7 @@ STRETCH_PERCENTILES = (0.1, 99.9)
 MAX_STRETCH_SAMPLES = 1_000_000
 MAX_PIXEL_ASPECT = 1.02
 MIN_MISSING_RATIO_TO_REPORT = 0.01
+MIN_MISSING_SIDE_PX = 15  # smaller holes are not missing scenes, see _without_small_holes
 
 # No sidecar files and no directory listing: only the uploaded bytes are read.
 GDAL_OPTIONS = {"GDAL_PAM_ENABLED": "NO", "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR"}
@@ -124,12 +125,22 @@ def _read_rgb(source) -> tuple[np.ndarray, np.ndarray | None, list[str]]:
     if any(values.dtype != np.uint8 for values in channels):
         channels = _to_8_bit(channels, valid)
     pixels = np.dstack(channels if len(channels) == 3 else channels * 3)
+    valid = _without_small_holes(valid)
     pixels[~valid] = 0
 
     missing = 1 - valid.mean()
     if missing >= MIN_MISSING_RATIO_TO_REPORT:
         notes.append(f"{missing:.0%} of the image has no data. Vehicles there cannot be seen.")
     return pixels, None if valid.all() else valid, notes
+
+
+def _without_small_holes(valid: np.ndarray) -> np.ndarray:
+    """Many files use black as "no data", so every black pixel in a shadow looks like a hole. That is
+    ground, and treating it as missing would stop the alignment and hide the vehicles there."""
+    if valid.all():
+        return valid
+    square = np.ones((MIN_MISSING_SIDE_PX, MIN_MISSING_SIDE_PX), np.uint8)
+    return cv2.morphologyEx((~valid).astype(np.uint8), cv2.MORPH_OPEN, square) == 0
 
 
 def _to_8_bit(channels: list[np.ndarray], valid: np.ndarray) -> list[np.ndarray]:
