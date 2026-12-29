@@ -289,6 +289,19 @@ public sealed class WorldMapServiceTests : IDisposable
             new DetectionResult { MapCells = [Cell(X, Y, 1)], Location = Somewhere }, new Photo("a.tif", Today.AddDays(1)))));
 
     [Fact]
+    public async Task PositionsAreThoseOfTheCountedMilitaryVehicles()
+    {
+        await SaveDetection(2021, Cell(X, Y, 3), Cell(X + 5, Y, 2)); // the first square is replaced in 2025
+        await SaveDetection(2025, Cell(X, Y, 4));
+
+        var state = await _map.GetStateAsync(Today);
+        Assert.Equal(state.MilitaryVehicles, state.MilitaryPositions.Count);
+        Assert.Equal([(X, 4), (X + 5, 2)], state.MilitaryPositions
+            .GroupBy(v => WebMap.SquareAt(v.Latitude, v.Longitude).X).OrderBy(g => g.Key).Select(g => (g.Key, g.Count())));
+        Assert.Equal(5, (await _map.GetStateAsync(new DateOnly(2022, 1, 1))).MilitaryPositions.Count);
+    }
+
+    [Fact]
     public void APhotoWithoutUsableGroundCannotBeSaved() =>
         Assert.Contains("no ground", Assert.Throws<CannotSaveException>(() => NewAnalysis.FromDetection(
             new DetectionResult { MapCells = [], Location = Somewhere }, new Photo("pole.tif", new DateOnly(2022, 5, 6)))).Message);

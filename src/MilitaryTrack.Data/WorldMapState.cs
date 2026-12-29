@@ -5,6 +5,7 @@ public sealed record WorldMapState(
     IReadOnlyList<KnownSquare> Squares,
     IReadOnlyList<HighlightedArea> Areas,
     IReadOnlyList<KnownMovement> Movements,
+    IReadOnlyList<VehiclePosition> MilitaryPositions,
     IReadOnlyDictionary<string, int> MilitaryByClass,
     int CivilianVehicles)
 {
@@ -29,6 +30,9 @@ public sealed record KnownSquare(int X, int Y, DateOnly TakenOn, double Observed
 public sealed record HighlightedArea(
     string? Name, double Latitude, double Longitude, int Military, double PeakDensityPerHa, int SquareCount,
     DateOnly Newest, IReadOnlyList<AreaOnDate> History);
+
+/// <summary>A military vehicle that is counted in one of the squares.</summary>
+public readonly record struct VehiclePosition(double Latitude, double Longitude);
 
 /// <param name="SeenRatio">Share of the area that the photos of this date show. Counts are comparable only if it is similar.</param>
 public sealed record AreaOnDate(DateOnly TakenOn, int Military, double SeenRatio);

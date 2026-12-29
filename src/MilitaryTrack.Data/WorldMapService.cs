@@ -90,10 +90,19 @@ public sealed class WorldMapService(IDbContextFactory<MapDbContext> databases, T
         var current = bySquare.ToDictionary(g => g.Key, g => Best(g.Value));
         var inSight = current.Values.SelectMany(s => vehicles[s.Id]).ToList();
 
+        var shown = current.Values.Select(s => s.Id).ToHashSet();
+        var positions = (await db.Squares
+                .Where(s => s.Observation.TakenOn <= asOf)
+                .SelectMany(s => s.Vehicles.Where(v => v.IsMilitary), (s, v) => new { SquareId = s.Id, v.Latitude, v.Longitude })
+                .ToListAsync(ct))
+            .Where(v => shown.Contains(v.SquareId))
+            .Select(v => new VehiclePosition(v.Latitude, v.Longitude));
+
         return new WorldMapState(
             [.. current.Values.Select(s => ToKnown(s, Military))],
             FindAreas(current, bySquare, Military),
             await FindMovementsAsync(db, current, bySquare, ct),
+            [.. positions],
             inSight.Where(v => v.IsMilitary).GroupBy(v => v.ClassName).ToDictionary(g => g.Key, g => g.Sum(v => v.Count)),
             inSight.Where(v => !v.IsMilitary).Sum(v => v.Count));
     }

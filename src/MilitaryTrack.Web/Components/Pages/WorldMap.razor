@@ -10,8 +10,8 @@
 
 <h1>World Map</h1>
 <p class="map-intro">
-    The latest known state of every place you have analysed and saved. Ground without a coloured or outlined square has
-    not been seen: that means unknown, not empty.
+    The latest known state of every place you have analysed and saved. Ground outside the outlined squares has not been
+    seen: that means unknown, not empty.
 </p>
 
 @if (_notDrawn)
@@ -58,12 +58,8 @@
     <div>
         <div class="map-box" @ref="_box"></div>
         <div class="legend" aria-label="Legend">
-            <span class="legend-title">Military vehicles per hectare</span>
-            <span><i class="swatch" style="background: #6b72800d"></i>seen, none</span>
-            <span><i class="swatch" style="background: #d3c3ecb3"></i>under 3</span>
-            <span><i class="swatch" style="background: #a98ad8b3"></i>3–6</span>
-            <span><i class="swatch" style="background: #7c4dbdb3"></i>6–12</span>
-            <span><i class="swatch" style="background: #4a1a8cb3"></i>12 or more</span>
+            <span><span class="legend-title">Military vehicles</span> one <i class="heat-scale"></i> 30 or more per hectare</span>
+            <span><i class="swatch" style="background: #6b72800d"></i>seen</span>
             <span><i class="dot" style="background: #b91c1c"></i>arrived</span>
             <span><i class="dot dot-left"></i>left</span>
         </div>
@@ -180,14 +176,18 @@
     .map-side h3:first-child { margin-top: 0; }
     .map-box { height: 34rem; border: 1px solid #d7dbe2; border-radius: 8px; background: #e6e9ef; isolation: isolate; }
     .map-notice { background: #fff8e1; color: #8a6d00; padding: 0.4rem 0.7rem; border-radius: 4px; }
-    .area-marker span {
-        display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+    .area-marker, .place-marker {
+        display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 50%;
         background: #1b2430; color: #fff; border: 2px solid #fff; font: 700 12px system-ui, sans-serif; box-shadow: 0 1px 4px #0006;
     }
+    .place-marker { background: #4a1a8c; }
+    .place-marker.few { background: #fff; color: #1b2430; border-color: #6b7280; }
     .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-top: 0.6rem; font-size: 0.85rem; }
     .legend-title { font-weight: 600; }
     .legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
     .swatch { width: 1rem; height: 1rem; border: 1px solid #6b7280; border-radius: 2px; }
+    /* Same colours as HEAT in WorldMap.razor.js, from a single vehicle on. */
+    .heat-scale { width: 8rem; height: 1rem; border-radius: 2px; background: linear-gradient(to right, #be9fe266, #a98ad8cc 25%, #7c4dbdcc 60%, #4a1a8ccc); }
     .dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; box-sizing: border-box; }
     .dot-left { border: 3px solid #1d4ed8; background: #fff; }
     .areas { list-style: none; margin: 0; padding: 0; max-height: 24rem; overflow-y: auto; }
@@ -290,8 +290,13 @@
                     West = WebMap.West(s.X), East = WebMap.West(s.X + 1), North = WebMap.North(s.Y), South = WebMap.North(s.Y + 1),
                     s.Military, s.DensityPerHa, s.ObservedRatio, s.TakenOn,
                 }),
-                _state.Areas,
+                Areas = _state.Areas.Select(a =>
+                {
+                    var (x, y) = WebMap.SquareAt(a.Latitude, a.Longitude); // the densest square
+                    return new { a.Name, West = WebMap.West(x), North = WebMap.North(y), a.Latitude, a.Longitude, a.Military, a.SquareCount, a.PeakDensityPerHa, a.Newest };
+                }),
                 _state.Movements,
+                Vehicles = _state.MilitaryPositions.Select(v => new[] { v.Latitude, v.Longitude }),
             }, fit);
         }
     }
